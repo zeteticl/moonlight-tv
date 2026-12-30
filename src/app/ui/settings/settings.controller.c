@@ -37,6 +37,9 @@ static void on_entry_focus(lv_event_t *event);
 static void focus_without_scroll_animation(lv_event_t *e) {
     lv_obj_t *obj = lv_event_get_current_target(e);
     if (lv_event_get_target(e) != obj) return;
+    for (lv_obj_t *p = obj; p; p = lv_obj_get_parent(p)) {
+        if (p->being_deleted) return;
+    }
     lv_obj_scroll_to_view_recursive(obj, LV_ANIM_OFF);
 }
 
@@ -229,7 +232,7 @@ static void show_pane(settings_controller_t *controller, const lv_fragment_class
     lv_fragment_manager_replace(controller->base.child_manager, fragment, &controller->detail);
     lv_obj_scroll_to_y(controller->detail, 0, LV_ANIM_OFF);
     lv_obj_t *focused = lv_group_get_focused(controller->detail_group);
-    lv_event_send(focused, LV_EVENT_DEFOCUSED, NULL);
+    if (focused) lv_event_send(focused, LV_EVENT_DEFOCUSED, NULL);
 }
 
 static void on_entry_click(lv_event_t *event) {

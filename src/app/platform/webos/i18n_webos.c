@@ -1,39 +1,19 @@
 #include "util/i18n.h"
 
-#include <SDL.h>
-#include <webosi18n_C.h>
-
-static ResBundleC *bundle = NULL;
-static char locale_[32] = "\0";
-static char language[4] = "\0";
-
+// English-only Lab build. Never overwrite a saved language preference
+// merely because the current webOS font lacks glyphs for that language.
 const char *locstr(const char *msgid) {
-    if (!bundle) return msgid;
-    return resBundle_getLocString(bundle, msgid);
+    return msgid;
 }
 
-const char *i18n_locale() {
-    return locale_;
+const char *i18n_locale(void) {
+    return "en-US";
 }
 
 void i18n_setlocale(const char *locale) {
-    if (bundle) {
-        resBundle_destroy(bundle);
-        bundle = NULL;
-    }
-    const char *home = SDL_getenv("HOME");
-    if (!home) return;
-    if (!SDL_strcasecmp(locale, "zh-HK") || !SDL_strcasecmp(locale, "zh_HK") ||
-        !SDL_strncasecmp(locale, "zh-Hant", 7)) locale = "zh-TW";
-    SDL_strlcpy(locale_, locale, sizeof(locale_));
-    bundle = resBundle_createWithRootPath(locale, "cstrings.json", home);
-    if (SDL_strlen(locale) > 2) {
-        SDL_memcpy(language, locale, 2);
-        language[2] = '\0';
-    }
+    (void)locale;
 }
 
-const char *app_get_locale_lang() {
-    if (!language[0]) return "C";
-    return language;
+const char *app_get_locale_lang(void) {
+    return "en";
 }

@@ -11,6 +11,7 @@ static void fast_menu_stats(lv_event_t *e) {
     }
     if (!menu_timing.count) return;
     lab_grid_t *grid = lv_event_get_user_data(e);
+    if (!grid->description) return;
     unsigned peak, mean = ui_timing_average(&menu_timing, &peak);
     char detail[360];
     SDL_snprintf(detail, sizeof(detail), "%s  %s  %u / %u ms  (n=%u)",

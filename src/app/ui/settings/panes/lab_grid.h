@@ -36,6 +36,7 @@ static inline void lab_value(lab_tile_t *tile) {
 
 static inline void lab_tile_event(lv_event_t *e) {
     lab_tile_t *tile = lv_event_get_user_data(e);
+    if (!tile->description) return;
     if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
         *tile->setting = !*tile->setting;
         lab_value(tile);
@@ -43,7 +44,18 @@ static inline void lab_tile_event(lv_event_t *e) {
     lv_label_set_text_static(tile->description, tile->hint);
 }
 
+// LVGL deletes the description before the buttons. Removing a focused
+// button can focus a sibling while the parent is being destroyed. Detach
+// all label references before LVGL starts deleting the children.
+static inline void lab_grid_teardown(lv_event_t *e) {
+    if (lv_event_get_current_target(e) != lv_event_get_target(e)) return;
+    lab_grid_t *g = lv_event_get_user_data(e);
+    g->description = NULL;
+    for (int i = 0; i < LAB_COUNT; i++) g->tiles[i].description = NULL;
+}
+
 static inline void lab_grid_create(lab_grid_t *g, lv_obj_t *view, const char *copy[7]) {
+    lv_obj_add_event_cb(view, lab_grid_teardown, LV_EVENT_DELETE, g);
     lv_obj_remove_style_all(view);
     lv_obj_set_size(view, LV_PCT(100), LV_PCT(100));
     lv_obj_clear_flag(view, LV_OBJ_FLAG_SCROLLABLE);
@@ -92,6 +104,7 @@ static inline void lab_grid_add(lab_grid_t *g, lv_obj_t *view, int i, bool *sett
 }
 
 static inline bool lab_grid_move(lab_grid_t *g, lv_obj_t *target, uint32_t key) {
+    if (!g->description) return false;
     for (int i = 0; i < LAB_COUNT; ++i) {
         if (g->tiles[i].button != target) continue;
         int next = i;

@@ -2,7 +2,23 @@
 #include <stdio.h>
 #include <string.h>
 #define locstr(x) (x)
+#include <lvgl.h>
+static lv_obj_t *removed_label;
+static void removed(lv_event_t *e) {
+    removed_label = lv_event_get_target(e);
+}
+
+// Detect stale description writes without dereferencing a freed LVGL object.
+static void checked_text(lv_obj_t *label, const char *text) {
+    if (label == NULL || label == removed_label || !lv_obj_is_valid(label)) {
+        fprintf(stderr, "FAIL focus callback wrote to a deleted label while leaving Lab\n");
+        exit(2);
+    }
+    lv_label_set_text_static(label, text);
+}
+#define lv_label_set_text_static checked_text
 #include "lab_content.h"
+#undef lv_label_set_text_static
 #include "screen_touch.h"
 
 static lv_indev_data_t finger;
@@ -118,5 +134,20 @@ int main(int argc, char **argv) {
            w,h,100.0 * (double)flushed / (w * h * 16.0));
     CHECK(flushed > 0 && flushed < (uint64_t)w * h * 16 / 2);
     printf("%dx%d: all controls visible, eight independent clicks, full focus circuit, zero scroll\n", w, h);
+    for (int visit=0; visit<100; ++visit) {
+        lv_group_focus_obj(g.tiles[visit % LAB_COUNT].button);
+        lv_obj_add_event_cb(g.description, removed, LV_EVENT_DELETE, NULL);
+        lv_obj_del(view);
+        CHECK(lv_group_get_obj_count(group)==0);
+        removed_label = NULL;
+        lv_obj_t *other_page = lv_btn_create(detail);
+        lv_group_focus_obj(other_page);
+        lv_obj_del(other_page);
+        if (visit == 99) break;
+        view = lv_obj_create(detail);
+        lab_content(&g, view, refs);
+        lv_obj_update_layout(view);
+    }
+    puts("PASS 100 Lab exits, replacement page focus and re-entry");
     return 0;
 }

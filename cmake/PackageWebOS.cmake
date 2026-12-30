@@ -8,14 +8,7 @@ install(DIRECTORY deploy/webos/ DESTINATION . USE_SOURCE_PERMISSIONS PATTERN ".*
         PATTERN "appinfo.json" EXCLUDE)
 install(FILES "${CMAKE_BINARY_DIR}/appinfo.json" DESTINATION .)
 
-# Generate translations
-foreach (I18N_LOCALE ${I18N_LOCALES})
-    string(REPLACE "-" "/" I18N_JSON_DIR "resources/${I18N_LOCALE}")
-    install(CODE "file(MAKE_DIRECTORY \"\${CMAKE_INSTALL_PREFIX}/${I18N_JSON_DIR}\")"
-            CODE "execute_process(COMMAND ${AWK} -f scripts/webos/po2json.awk src/i18n/${I18N_LOCALE}/messages.po
-                OUTPUT_FILE \"\${CMAKE_INSTALL_PREFIX}/${I18N_JSON_DIR}/cstrings.json\"
-                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} COMMAND_ERROR_IS_FATAL ANY)")
-endforeach ()
+# English strings are compiled into the Lab executable.
 
 # Generation gamepad mapping
 install(CODE "file(MAKE_DIRECTORY \"\${CMAKE_INSTALL_PREFIX}/assets\")"

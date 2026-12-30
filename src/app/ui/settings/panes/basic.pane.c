@@ -36,9 +36,11 @@ static void on_fullscreen_updated(lv_event_t *e);
 
 static void update_bitrate_label(basic_pane_t *pane);
 
+#if FEATURE_I18N_LANGUAGE_SETTINGS || !defined(TARGET_WEBOS)
 static void init_locale_entries(basic_pane_t *pane);
 
 static void pref_mark_restart_cb(lv_event_t *e);
+#endif
 
 static void update_bitrate_hint(basic_pane_t *pane);
 
@@ -53,14 +55,15 @@ const lv_fragment_class_t settings_pane_basic_cls = {
 static void pane_ctor(lv_fragment_t *self, void *args) {
     basic_pane_t *pane = (basic_pane_t *) self;
     pane->parent = args;
-#ifdef FEATURE_I18N_LANGUAGE_SETTINGS
+#if FEATURE_I18N_LANGUAGE_SETTINGS || !defined(TARGET_WEBOS)
     init_locale_entries(pane);
 #endif
 }
 
 static void pane_dtor(lv_fragment_t *self) {
+    (void)self;
+#if FEATURE_I18N_LANGUAGE_SETTINGS || !defined(TARGET_WEBOS)
     basic_pane_t *pane = (basic_pane_t *) self;
-#ifdef FEATURE_I18N_LANGUAGE_SETTINGS
     lv_mem_free(pane->lang_entries);
 #endif
 }
@@ -140,7 +143,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     }
 #endif
 
-#ifdef FEATURE_I18N_LANGUAGE_SETTINGS
+#if FEATURE_I18N_LANGUAGE_SETTINGS || !defined(TARGET_WEBOS)
     lv_obj_t *lang_label = pref_title_label(view, "Language");
     if (strcmp(locstr("Language"), "Language") != 0) {
         lv_label_set_text_fmt(lang_label, "%s (Language)", locstr("Language"));
@@ -205,6 +208,7 @@ static void update_bitrate_hint(basic_pane_t *pane) {
     }
 }
 
+#if FEATURE_I18N_LANGUAGE_SETTINGS || !defined(TARGET_WEBOS)
 static void init_locale_entries(basic_pane_t *pane) {
     pane->lang_entries = lv_mem_alloc(sizeof(pref_dropdown_string_entry_t) * (I18N_LOCALES_LEN + 2));
     lv_memset_00(pane->lang_entries, sizeof(pref_dropdown_string_entry_t) * (I18N_LOCALES_LEN + 2));
@@ -234,3 +238,4 @@ static void pref_mark_restart_cb(lv_event_t *e) {
     settings_controller_t *parent = pane->parent;
     parent->needs_restart |= strcasecmp(i18n_locale(), app_configuration->language) != 0;
 }
+#endif

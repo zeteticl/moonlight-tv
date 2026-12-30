@@ -10,30 +10,12 @@
 
 #include "lunasynccall.h"
 
-static char locale_system[16];
-
 void app_open_url(const char *url) {
     SDL_OpenURL(url);
 }
 
 void app_init_locale() {
-    if (app_configuration->language[0] && strcmp(app_configuration->language, "auto") != 0) {
-        commons_log_debug("APP", "Override language to %s", app_configuration->language);
-        i18n_setlocale(app_configuration->language);
-        return;
-    }
-    SDL_Locale *locales = SDL_GetPreferredLocales();
-    if (locales) {
-        for (int i = 0; locales[i].language; i++) {
-            if (locales[i].country) {
-                snprintf(locale_system, sizeof(locale_system), "%s-%s", locales[i].language, locales[i].country);
-            } else {
-                strncpy(locale_system, locales[i].language, sizeof(locale_system));
-            }
-            i18n_setlocale(locale_system);
-        }
-        SDL_free(locales);
-    }
+    i18n_setlocale("en-US");
 }
 
 app_launch_params_t *app_handle_launch(app_t *app, int argc, char *argv[]) {

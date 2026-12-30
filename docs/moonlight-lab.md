@@ -4,10 +4,12 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 1.0.1 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 1.6.37 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 1.0.2 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 1.6.38 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Back up the original installer before an in-place update. Keep pairing secrets on the TV. An update could require pairing again. Do not uninstall first. The Main package version is a local upgrade number and does not identify an official release. Check the title and build source. The original standalone Lab 1.0.0 predates fast menus and touch handling.
+
+The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
 
 ## Navigation and touch
 
@@ -66,13 +68,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_1.0.1_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_1.0.2_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_1.6.37_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_1.6.38_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests
@@ -81,4 +83,4 @@ ctest --test-dir build/lab-tests --output-on-failure
 python3 -m unittest discover -s tools/benchmark
 ```
 
-The LVGL checks exercise 720p, 1080p and 2160p with both sidebar positions and a long diagnostic. The synthetic replay exercises stock, limited and runtime-disabled loss retries. These checks do not measure a live network or the TV's hardware decoder.
+The LVGL checks exercise 720p, 1080p and 2160p with both sidebar positions and a long diagnostic. The menu test also cycles through all eight focus positions across 100 page replacements per resolution. It checks that removing a focused control cannot write to an already deleted description label. The synthetic replay exercises stock, limited and runtime-disabled loss retries. These checks do not measure a live network or the TV's hardware decoder.
