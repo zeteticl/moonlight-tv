@@ -182,12 +182,11 @@ static void launcher_view_init(lv_fragment_t *self, lv_obj_t *view) {
         }
         pcmanager_request_update(pcmanager, &cur->id, NULL, NULL);
     }
+    fragment->detail_animated = false;
     fragment->pane_initialized = true;
     set_detail_opened(fragment, fragment->detail_opened);
     pcmanager_auto_discovery_start(pcmanager);
 
-    lv_obj_set_style_transition(fragment->detail, &fragment->tr_nav, 0);
-    lv_obj_set_style_transition(fragment->detail, &fragment->tr_detail, LV_STATE_USER_1);
     current_instance = fragment;
 
     if (fragment->first_created) {
@@ -424,6 +423,20 @@ static void cb_nav_key(lv_event_t *event) {
 
 static void set_detail_opened(launcher_fragment_t *controller, bool opened) {
     bool key = app_ui_get_input_mode(&controller->global->ui.input) & UI_INPUT_MODE_BUTTON_FLAG;
+    // A moving detail pane invalidates nearly the entire launcher every frame.
+    bool animate = !app_configuration->lab.fast_ui;
+    if (controller->pane_initialized && controller->detail_animated != animate) {
+        if (animate) {
+            lv_obj_set_style_transition(controller->detail, &controller->tr_nav, 0);
+            lv_obj_set_style_transition(controller->detail, &controller->tr_detail, LV_STATE_USER_1);
+        } else {
+            // LVGL 8 dereferences every transition descriptor. Remove the property
+            // completely when disabling it instead of assigning a null descriptor.
+            lv_obj_remove_local_style_prop(controller->detail, LV_STYLE_TRANSITION, 0);
+            lv_obj_remove_local_style_prop(controller->detail, LV_STYLE_TRANSITION, LV_STATE_USER_1);
+        }
+        controller->detail_animated = animate;
+    }
     if (opened) {
         lv_obj_add_state(controller->detail, LV_STATE_USER_1);
         app_input_set_group(&controller->global->ui.input, controller->detail_group);

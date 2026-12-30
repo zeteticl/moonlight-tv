@@ -85,6 +85,7 @@ void session_interrupt(session_t *session, bool quitapp, streaming_interrupt_rea
 bool session_start_input(session_t *session);
 
 void session_stop_input(session_t *session);
+void session_cancel_screen_touch(session_t *session);
 
 bool session_has_input(session_t *session);
 

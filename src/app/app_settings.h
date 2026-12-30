@@ -37,6 +37,7 @@ enum {
 #define TOUCHPAD_SPEED_DEFAULT 100
 
 typedef struct lab_options_t {
+    bool fast_ui;
     bool idr_limit;
     bool unique_frames;
     bool resume;

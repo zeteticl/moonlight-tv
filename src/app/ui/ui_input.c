@@ -19,6 +19,10 @@ static const lv_point_t button_points_empty[5] = {
 
 void app_ui_input_init(app_ui_input_t *input, app_ui_t *ui) {
     input->ui = ui;
+    input->screen = (screen_touch_t){0};
+    input->screen_pending = false;
+    input->pointer_point = (lv_point_t){0};
+    input->pointer_state = LV_INDEV_STATE_RELEASED;
     _lv_ll_init(&input->modal_groups, sizeof(lv_group_t *));
     lv_group_t *group = lv_group_get_default();
 

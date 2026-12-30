@@ -564,60 +564,77 @@ msgstr ""
 msgid "Performance"
 msgstr "效能"
 
-
 msgid "Moonlight Lab"
 msgstr "Moonlight Lab"
 
-msgid "Changes apply to the next stream."
-msgstr "變更會於下次串流生效。"
+msgid "OK to toggle   /   Back to return"
+msgstr "按 OK 切換   /   按返回鍵退出"
 
-msgid "Local logs"
-msgstr "本機記錄"
+msgid "PLAYBACK"
+msgstr "播放及恢復"
 
-msgid "Logs stay on this TV. Starting a logged stream replaces the previous log (up to 1 MiB). No video, audio, addresses or pairing data are recorded."
-msgstr "記錄只保存在電視上，最多 1 MiB。開始有記錄的新串流會取代舊記錄。內容不包括影音、地址或配對資料。"
+msgid "MENU AND LOGS"
+msgstr "選單及記錄"
+
+msgid "On"
+msgstr "開"
+
+msgid "Off"
+msgstr "關"
+
+msgid "Stream changes apply next session. Logs stay on this TV. Each logged session replaces the last (1 MiB max). No video, audio, addresses or pairing data."
+msgstr "串流變更於下次連線生效。記錄只保存在電視，每次記錄會取代上一次，最多 1 MiB。不包括影音、地址或配對資料。"
+
+msgid "Keyframe retry limit"
+msgstr "限制關鍵幀重試"
+
+msgid "Request immediately. Wait 200 ms before retrying during the same interruption."
+msgstr "首次立即索取關鍵幀。同一次中斷期間，每隔最少 200 毫秒先重試。"
+
+msgid "Decoder recovery"
+msgstr "解碼器恢復"
+
+msgid "Skip an extra refresh if the first frame after a pause is already a keyframe."
+msgstr "暫停後若首個接收的影格已是關鍵幀，就不用再索取。"
+
+msgid "Unique frame count"
+msgstr "過濾重複影格"
+
+msgid "Ignore repeated or late frames in received FPS. Turn off to count every arrival."
+msgstr "接收幀率會略過重複或過時的影格。關閉後會計算所有到達的影格。"
+
+msgid "Show received video Mbps in Performance, calculated from compressed bytes per second."
+msgstr "在效能面板顯示實收 Mbps，按每秒收到的壓縮視訊資料量計算。"
+
+msgid "Fast menus"
+msgstr "快速選單"
+
+msgid "Reduce animations and refresh on arrow presses. Reopen Settings for all changes."
+msgstr "減少動畫，按方向鍵即安排更新畫面。重新開啟設定後套用所有介面變更。"
+
+msgid "Benchmark #640"
+msgstr "效能記錄 #640"
+
+msgid "Log frames, copy time, decoder feed time, latency and RTT each second, even with the panel closed."
+msgstr "即使關閉面板，仍會每秒記錄影格數、複製及送入解碼器的時間、延遲和網絡來回時間。"
+
+msgid "Bitrate history"
+msgstr "碼率記錄"
+
+msgid "Log Mbps, frame gaps, decoder pauses and keyframe requests. Gaps alone do not prove packet loss."
+msgstr "記錄實收 Mbps、影格缺口、解碼器暫停和索取關鍵幀的次數。影格缺口不一定代表網絡丟包。"
+
+msgid "App CPU and memory"
+msgstr "CPU 及記憶體記錄"
+
+msgid "Log CPU and memory for this app only. Multiple cores can exceed 100%. Temperature is unavailable."
+msgstr "只記錄本程式的 CPU 使用率及記憶體。多核心合計可超過 100%，不包括溫度。"
 
 msgid "Wake sends a Wake-on-LAN packet if your PC supports it. Choose Retry to reconnect."
 msgstr "如電腦支援網絡喚醒，可按「喚醒」傳送喚醒封包。按「重試」可重新連線。"
 
-msgid "Limit repeat keyframe requests"
-msgstr "限制重複索取關鍵幀"
+msgid "Reduce animations. Reopen Settings after switching."
+msgstr "減少動畫。切換後請重新開啟設定。"
 
-msgid "Request the first keyframe immediately. Wait 200 ms between retries during the same loss."
-msgstr "首次立即索取。若同一次中斷仍未恢復，每隔最少 200 毫秒先重試。"
-
-msgid "Count unique frames"
-msgstr "過濾重複影格"
-
-msgid "Exclude repeated and late frame numbers from received FPS. Off counts all arrivals. Neither mode changes playback."
-msgstr "接收幀率會略過重複或過時的影格編號。關閉後計算所有到達的影格，播放方式不變。"
-
-msgid "Skip redundant decoder refresh"
-msgstr "避免重複重設解碼器"
-
-msgid "After a decoder pause, request a keyframe only if the first accepted frame is not already one."
-msgstr "解碼器暫停後，若首個成功接收的影格已是關鍵幀，就不用再索取。"
-
-msgid "Show video bitrate"
-msgstr "顯示視訊碼率"
-
-msgid "Open stream statistics to see received video Mbps. The value is based on compressed video bytes per second."
-msgstr "開啟串流統計即可查看實收 Mbps，按每秒收到的壓縮視訊資料量計算。"
-
-msgid "Benchmark log (#640)"
-msgstr "效能記錄（#640）"
-
-msgid "Record frame counts, copy and feed times, decoder latency and network round trips every second, even with stats hidden."
-msgstr "即使隱藏統計，仍會每秒記錄影格數、複製與送入解碼器所需時間、解碼延遲和網絡來回時間。"
-
-msgid "Bitrate and recovery history"
-msgstr "碼率及恢復記錄"
-
-msgid "Log video Mbps, missing frame numbers, decoder pauses and keyframe requests. A gap alone cannot confirm packet loss."
-msgstr "記錄實收 Mbps、缺少的影格編號、解碼器暫停和索取關鍵幀次數。影格編號有缺口不一定代表網絡丟包。"
-
-msgid "App CPU and memory log"
-msgstr "程式 CPU 和記憶體記錄"
-
-msgid "Sample CPU time and resident memory for Moonlight Lab only. CPU use can exceed 100% across cores. This does not measure heat."
-msgstr "只量度 Moonlight Lab 的 CPU 使用率和常駐記憶體。多核心合計可超過 100%，數值不代表溫度。"
+msgid "Input to frame, mean / max"
+msgstr "輸入至畫面提交，平均 / 最長"

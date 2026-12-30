@@ -34,6 +34,18 @@ static void on_destroy_view(lv_fragment_t *self, lv_obj_t *view);
 
 static void on_entry_focus(lv_event_t *event);
 
+static void focus_without_scroll_animation(lv_event_t *e) {
+    lv_obj_t *obj = lv_event_get_current_target(e);
+    if (lv_event_get_target(e) != obj) return;
+    lv_obj_scroll_to_view_recursive(obj, LV_ANIM_OFF);
+}
+
+static void quick_focus(lv_obj_t *obj) {
+    if (!app_configuration->lab.fast_ui) return;
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_add_event_cb(obj, focus_without_scroll_animation, LV_EVENT_FOCUSED, NULL);
+}
+
 static void on_entry_click(lv_event_t *event);
 
 static void on_nav_key(lv_event_t *event);
@@ -145,6 +157,10 @@ static void on_view_created(lv_fragment_t *self, lv_obj_t *view) {
             lv_btn_set_icon_font(item_view, lv_theme_moonlight_get_iconfont_normal(item_view));
 
             lv_obj_set_style_bg_opa(item_view, LV_OPA_COVER, LV_STATE_FOCUS_KEY);
+            quick_focus(item_view);
+            lv_obj_set_style_bg_color(item_view, lv_color_hex(0x15505a), LV_STATE_CHECKED);
+            lv_obj_set_style_bg_color(item_view, lv_color_hex(0x166879), LV_STATE_FOCUS_KEY);
+            lv_obj_set_style_text_color(item_view, lv_color_white(), LV_STATE_CHECKED);
             lv_obj_add_flag(item_view, LV_OBJ_FLAG_EVENT_BUBBLE);
             item_view->user_data = (void *) entry.cls;
         }
@@ -270,6 +286,8 @@ static void on_detail_key(lv_event_t *e) {
         on_tab_content_key(e);
         return;
     }
+    lv_fragment_t *pane = lv_fragment_manager_find_by_container(controller->base.child_manager, controller->detail);
+    if (settings_lab_move(pane, lv_event_get_target(e), lv_event_get_key(e))) return;
     switch (lv_event_get_key(e)) {
         case LV_KEY_UP: {
             if (controller->active_dropdown) { return; }
@@ -449,6 +467,7 @@ static void pane_child_added(lv_event_t *e) {
     lv_obj_t *child = lv_event_get_param(e);
     if (!child || !lv_obj_is_group_def(child)) { return; }
     lv_obj_add_flag(child, LV_OBJ_FLAG_EVENT_BUBBLE);
+    if (!controller->mini && !lv_obj_has_class(child, &lv_btn_class)) quick_focus(child);
     lv_obj_add_event_cb(child, on_detail_key, LV_EVENT_KEY, controller);
     if (lv_obj_has_class(child, &lv_dropdown_class)) {
         lv_obj_add_event_cb(child, on_dropdown_clicked, LV_EVENT_CLICKED, controller);

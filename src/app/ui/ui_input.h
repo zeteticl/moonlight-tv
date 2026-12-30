@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include "input/screen_touch.h"
 
 #include "lvgl/input/lv_drv_sdl_key.h"
 
@@ -31,6 +32,10 @@ struct app_ui_input_t {
         lv_indev_t *indev;
     } key;
     app_ui_input_lv_pair_t pointer;
+    screen_touch_t screen;
+    bool screen_pending;
+    lv_point_t pointer_point;
+    lv_indev_state_t pointer_state;
     app_ui_input_lv_pair_t wheel;
     app_ui_input_lv_pair_t button;
     app_ui_input_mode_t mode;

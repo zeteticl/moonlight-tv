@@ -85,6 +85,7 @@ void session_input_started(stream_input_t *input) {
 }
 
 void session_input_stopped(stream_input_t *input) {
+    stream_input_cancel_touch(input);
     input->started = false;
     stream_input_touchpad_mouse_deinit(input);
 }

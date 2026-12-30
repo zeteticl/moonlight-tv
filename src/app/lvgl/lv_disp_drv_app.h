@@ -2,6 +2,9 @@
 
 #include "lvgl.h"
 #include <SDL.h>
+#include "ui_timing.h"
+
+extern ui_timing_t menu_timing;
 
 lv_disp_drv_t *lv_app_disp_drv_create(SDL_Window *window, int dpi);
 

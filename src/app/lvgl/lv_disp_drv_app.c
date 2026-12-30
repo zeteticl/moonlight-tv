@@ -3,6 +3,8 @@
 
 #include "draw/sdl/lv_draw_sdl.h"
 
+ui_timing_t menu_timing;
+
 static void lv_sdl_drv_fb_flush(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_t *src);
 
 static void lv_sdl_drv_fb_clear(lv_disp_drv_t *disp_drv, uint8_t *buf, uint32_t size);
@@ -33,6 +35,7 @@ lv_disp_drv_t *lv_app_disp_drv_create(SDL_Window *window, int dpi) {
 }
 
 void lv_app_disp_drv_deinit(lv_disp_drv_t *driver) {
+    menu_timing = (ui_timing_t){0};
     SDL_DestroyTexture(driver->draw_buf->buf1);
     lv_mem_free(driver->draw_buf);
 
@@ -84,6 +87,7 @@ void lv_app_redraw_now(lv_disp_drv_t *disp_drv) {
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
     SDL_RenderPresent(renderer);
+    if (menu_timing.pending) ui_timing_present(&menu_timing, SDL_GetTicks());
     SDL_SetRenderTarget(renderer, texture);
 }
 

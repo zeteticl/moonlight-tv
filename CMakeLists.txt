@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.19)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
-set(MOONLIGHT_VERSION "1.0.0")
+option(MOONLIGHT_LAB_IN_PLACE "Replace the original webOS client and reuse its configuration" OFF)
+if (MOONLIGHT_LAB_IN_PLACE)
+    set(MOONLIGHT_VERSION "1.6.37")
+    set(MOONLIGHT_LAB_TITLE "Moonlight Lab Main")
+else ()
+    set(MOONLIGHT_VERSION "1.0.1")
+    set(MOONLIGHT_LAB_TITLE "Moonlight Lab")
+endif ()
 
 project(moonlight VERSION ${MOONLIGHT_VERSION} LANGUAGES C)
 
@@ -86,7 +93,11 @@ if (TARGET_WEBOS)
     set(THREADS_PTHREAD_ARG "2" CACHE STRING "Result from TRY_RUN" FORCE)
     set(OS_LINUX TRUE)
 
-    set(WEBOS_APPINFO_ID "local.moonlight.lab")
+    if (MOONLIGHT_LAB_IN_PLACE)
+        set(WEBOS_APPINFO_ID "com.limelight.webos")
+    else ()
+        set(WEBOS_APPINFO_ID "local.moonlight.lab")
+    endif ()
     set(CMAKE_INSTALL_RPATH "$ORIGIN/lib/backports:$ORIGIN/../lib/backports:$ORIGIN")
 elseif (TARGET_STEAMLINK)
     set(OS_LINUX TRUE)
@@ -230,6 +241,9 @@ target_include_directories(lv_sdl_img SYSTEM PRIVATE ${SDL2_INCLUDE_DIRS} ${SDL2
 
 add_executable(moonlight src/main.c)
 add_library(moonlight-lib STATIC)
+if (MOONLIGHT_LAB_IN_PLACE AND TARGET_WEBOS)
+    target_compile_definitions(moonlight-lib PRIVATE ML_LAB_MAIN)
+endif ()
 if (MOONLIGHT_LIMIT_IDR_RETRIES)
     target_compile_definitions(moonlight-lib PRIVATE ML_LAB_IDR)
 endif ()

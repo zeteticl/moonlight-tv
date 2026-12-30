@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "input/input_gamepad.h"
+#include "input/screen_touch.h"
 
 #if FEATURE_INPUT_EVMOUSE
 
@@ -34,6 +35,7 @@ typedef struct stream_input_t {
     session_t *session;
     app_input_t *input;
     bool started;
+    screen_touch_t screen;
     bool view_only, no_sdl_mouse;
     uint8_t stick_deadzone;
     uint8_t touchpad_mode;
@@ -93,4 +95,5 @@ void stream_input_handle_mbutton(stream_input_t *input, const SDL_MouseButtonEve
 
 void stream_input_handle_mwheel(stream_input_t *input, const SDL_MouseWheelEvent *event);
 
-void stream_input_handle_touch(const stream_input_t *input, const SDL_TouchFingerEvent *event);
+void stream_input_cancel_touch(stream_input_t *input);
+void stream_input_handle_touch(stream_input_t *input, const SDL_TouchFingerEvent *event);

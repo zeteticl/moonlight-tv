@@ -1,3 +1,4 @@
+#include "app.h"
 #include "appitem.view.h"
 #include "res.h"
 
@@ -22,13 +23,15 @@ lv_obj_t *appitem_view(apps_fragment_t *controller, lv_obj_t *parent) {
 
     lv_obj_set_style_outline_opa(item, LV_OPA_COVER, LV_STATE_FOCUS_KEY);
 
-    lv_obj_set_style_transform_pivot_x(item, controller->col_width / 2, 0);
-    lv_obj_set_style_transform_pivot_y(item, controller->col_height / 2, 0);
+    if (!app_configuration->lab.fast_ui) {
+        lv_obj_set_style_transform_pivot_x(item, controller->col_width / 2, 0);
+        lv_obj_set_style_transform_pivot_y(item, controller->col_height / 2, 0);
 
-    lv_obj_set_style_transform_zoom(item, 256 * 99 / 100, LV_STATE_PRESSED);
-    lv_obj_set_style_transform_zoom(item, 256 * 102 / 100, LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_transition(item, &styles->tr_pressed, LV_STATE_PRESSED | LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_transition(item, &styles->tr_released, LV_STATE_DEFAULT);
+        lv_obj_set_style_transform_zoom(item, 256 * 99 / 100, LV_STATE_PRESSED);
+        lv_obj_set_style_transform_zoom(item, 256 * 102 / 100, LV_STATE_FOCUS_KEY);
+        lv_obj_set_style_transition(item, &styles->tr_pressed, LV_STATE_PRESSED | LV_STATE_FOCUS_KEY);
+        lv_obj_set_style_transition(item, &styles->tr_released, LV_STATE_DEFAULT);
+    }
     lv_obj_add_event_cb(item, appitem_draw_decor, LV_EVENT_DRAW_MAIN, styles);
     lv_obj_add_event_cb(item, appitem_selected, LV_EVENT_FOCUSED, NULL);
     lv_obj_add_event_cb(item, appitem_deselected, LV_EVENT_DEFOCUSED, NULL);
@@ -64,9 +67,9 @@ void appitem_style_init(appitem_styles_t *style) {
     lv_style_init(&style->cover);
     lv_style_set_pad_all(&style->cover, 0);
     lv_style_set_radius(&style->cover, LV_DPX(2));
-    lv_style_set_clip_corner(&style->cover, true);
+    lv_style_set_clip_corner(&style->cover, !app_configuration->lab.fast_ui);
     lv_style_set_shadow_opa(&style->cover, LV_OPA_40);
-    lv_style_set_shadow_width(&style->cover, LV_DPX(15));
+    lv_style_set_shadow_width(&style->cover, app_configuration->lab.fast_ui ? 0 : LV_DPX(15));
     lv_style_set_shadow_ofs_y(&style->cover, LV_DPX(3));
     lv_style_set_outline_color(&style->cover, lv_color_lighten(lv_palette_main(LV_PALETTE_BLUE), 30));
     lv_style_set_outline_width(&style->cover, LV_DPX(2));

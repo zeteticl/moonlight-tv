@@ -7,6 +7,7 @@
 
 #include "util/user_event.h"
 #include "lv_drv_sdl_key.h"
+#include "lvgl/lv_disp_drv_app.h"
 #include "stream/session_events.h"
 
 #if TARGET_WEBOS
@@ -271,6 +272,19 @@ static void webos_key_input_mode(app_ui_input_t *input, const SDL_KeyboardEvent 
         case SDLK_DOWN:
         case SDLK_LEFT:
         case SDLK_RIGHT: {
+            if (event->type == SDL_KEYDOWN && !input->ui->app->session)
+                ui_timing_start(&menu_timing, event->timestamp);
+            if (app_configuration->lab.fast_ui && input->ui->app->session == NULL) {
+                // A remote click also generates a release. Do not make the same
+                // webOS cursor/keyboard calls twice, or for every repeat event.
+                if (event->type != SDL_KEYDOWN) return;
+                lv_disp_t *disp = lv_disp_get_default();
+                if (disp && disp->refr_timer) lv_timer_ready(disp->refr_timer);
+                static Uint32 last_hide;
+                Uint32 now = SDL_GetTicks();
+                if (last_hide && now - last_hide < 400 && app_ui_get_input_mode(input) == UI_INPUT_MODE_KEY) return;
+                last_hide = now;
+            }
             if (!SDL_IsScreenKeyboardShown(input->ui->window)) {
                 SDL_webOSCursorVisibility(SDL_FALSE);
             }

@@ -32,6 +32,7 @@ typedef struct launcher_fragment_t {
     lv_coord_t col_dsc[4], row_dsc[2];
 
     bool detail_opened;
+    bool detail_animated;
     bool pane_initialized;
     bool first_created;
     bool detail_changing;

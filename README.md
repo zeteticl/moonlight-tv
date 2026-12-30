@@ -2,7 +2,7 @@
 
 **Moonlight Lab** is an unofficial webOS test build on this branch.
 See the [Lab guide](docs/moonlight-lab.md) for side-by-side installation,
-the seven settings, local diagnostics, offline screen checks and build steps.
+the optional in-place update, fast menus, touch input and local diagnostics.
 Upstream downloads below install the standard client.
 
 Moonlight TV is a community version of [Moonlight GameStream Client](https://moonlight-stream.org/), made for large

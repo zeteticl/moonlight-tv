@@ -83,6 +83,7 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->hevc = true;
     config->av1 = false;
     config->stick_deadzone = 7;
+    config->lab.fast_ui = true;
     config->lab.system = false;
     config->lab.history = false;
     config->lab.bench = false;
@@ -143,6 +144,7 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "swap_abxy", config->swap_abxy);
     ini_write_int(fp, "stick_deadzone", config->stick_deadzone);
     ini_write_bool(fp, "syskey_capture", config->syskey_capture);
+    ini_write_bool(fp, "lab_fast_ui", config->lab.fast_ui);
     ini_write_bool(fp, "lab_system", config->lab.system);
     ini_write_bool(fp, "lab_history", config->lab.history);
     ini_write_bool(fp, "lab_bench", config->lab.bench);
@@ -335,6 +337,8 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         }
     } else if (INI_NAME_MATCH("swap_abxy")) {
         config->swap_abxy = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_fast_ui")) {
+        config->lab.fast_ui = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_idr_limit")) {
         config->lab.idr_limit = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_unique_frames")) {

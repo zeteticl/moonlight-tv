@@ -322,6 +322,7 @@ bool show_overlay(streaming_controller_t *controller) {
         return false;
     }
     bool was_shown = streaming_stats_shown();
+    session_cancel_screen_touch(controller->global->session);
     overlay_showing = true;
     if (!was_shown) { stats_reopened(); }
     session_set_video_stats_enabled(controller->global->session, streaming_stats_shown());

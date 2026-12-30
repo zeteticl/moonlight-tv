@@ -62,6 +62,10 @@ int app_init(app_t *app, app_settings_loader *settings_loader, int argc, char *a
     backend_init(&app->backend, app);
 
 #if TARGET_WEBOS
+    // Consume real webOS touch once. Prevent SDL from generating a second
+    // click and avoid converting a Magic Remote click back into a finger.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_SetHint(SDL_HINT_WEBOS_ACCESS_POLICY_KEYS_BACK, "true");
     SDL_SetHint(SDL_HINT_WEBOS_ACCESS_POLICY_KEYS_EXIT, "true");
     SDL_SetHint(SDL_HINT_WEBOS_CURSOR_SLEEP_TIME, "5000");
@@ -141,10 +145,28 @@ void app_run_loop(app_t *app) {
     SDL_Delay(1);
 }
 
+static void cancel_screen_input(app_t *app) {
+#ifdef TARGET_WEBOS
+    menu_timing.pending = false;
+    if (app->session) session_cancel_screen_touch(app->session);
+    if (app_ui_is_opened(&app->ui)) {
+        app_ui_input_t *input = &app->ui.input;
+        if (input->screen.slots[0].down) {
+            input->screen = (screen_touch_t){0};
+            input->pointer_state = LV_INDEV_STATE_RELEASED;
+            if (input->pointer.indev) lv_indev_reset(input->pointer.indev, NULL);
+        }
+    }
+#else
+    (void)app;
+#endif
+}
+
 static int app_event_filter(void *userdata, SDL_Event *event) {
     app_t *app = userdata;
     switch (event->type) {
         case SDL_APP_WILLENTERBACKGROUND: {
+            cancel_screen_input(app);
             // Interrupt streaming because app will go to background
             if (app_ui_is_opened(&app->ui) && app->session != NULL) {
                 session_interrupt(app->session, false, STREAMING_INTERRUPT_BACKGROUND);
@@ -161,6 +183,7 @@ static int app_event_filter(void *userdata, SDL_Event *event) {
                     app->focused = true;
                     break;
                 case SDL_WINDOWEVENT_FOCUS_LOST:
+                    cancel_screen_input(app);
                     commons_log_debug("SDL", "Window event SDL_WINDOWEVENT_FOCUS_LOST");
 #if !FEATURE_FORCE_FULLSCREEN
                     if (app_configuration->fullscreen && app_ui_is_opened(&app->ui) && app->session != NULL) {
@@ -263,11 +286,19 @@ static int app_event_filter(void *userdata, SDL_Event *event) {
         case SDL_FINGERDOWN:
         case SDL_FINGERUP:
         case SDL_FINGERMOTION: {
-            if (app->session != NULL) {
-                session_handle_input_event(app->session, event);
-                return 0;
-            }
+#ifdef TARGET_WEBOS
+            if (event->tfinger.touchId == SDL_MOUSE_TOUCHID) return 0;
+            if (app->session && session_handle_input_event(app->session, event)) return 0;
+            if (!app_ui_is_opened(&app->ui)) return 0;
+            // The LVGL pointer reader consumes the queued finger event, including
+            // during a stream when the overlay owns input. Preserve finger event order.
+            app->ui.input.screen_pending = true;
+            if (app->ui.input.pointer.indev) lv_timer_ready(app->ui.input.pointer.drv.read_timer);
             return 1;
+#else
+            if (app->session != NULL) session_handle_input_event(app->session, event);
+            return 0;
+#endif
         }
         default:
             if (event->type == USER_REMOTEBUTTONEVENT) {
