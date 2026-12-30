@@ -28,7 +28,7 @@ static session_t *session = NULL;
 static SS4S_Player *player = NULL;
 static unsigned char *buffer = NULL;
 static size_t buffer_size = 0;
-static int lastFrameNumber;
+static video_sequence_t sequence;
 // Set when SS4S_PlayerVideoFeed returns NOT_READY (decoder is in an
 // exclusive op like HDR toggle or resolution change). Consumed on the
 // next successful Feed: we ask Limelight for one IDR so the decoder
@@ -72,7 +72,7 @@ static void vdec_delegate_cleanup();
 
 static int vdec_delegate_submit(PDECODE_UNIT decodeUnit);
 
-static void vdec_stat_submit(const struct VIDEO_STATS *src, unsigned long now);
+static void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now);
 
 static void stream_info_parse_size(PDECODE_UNIT decodeUnit, struct VIDEO_INFO *info);
 
@@ -115,7 +115,7 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
     SDL_UnlockMutex(session->mutex);
     vdec_stream_format = videoFormat;
     vdec_stream_info.format = video_format_name(videoFormat);
-    lastFrameNumber = 0;
+    sequence = (video_sequence_t) {0};
     need_idr_on_resume = false;
     SS4S_VideoInfo info = {
             .width = width,
@@ -210,16 +210,14 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         buffer = new_buffer;
         buffer_size = new_size;
     }
-    unsigned long ticksms = SDL_GetTicks();
-    if (lastFrameNumber <= 0) {
+    uint32_t ticksms = SDL_GetTicks();
+    if (!sequence.started) {
         vdec_temp_stats.measurementStartTimestamp = ticksms;
-        lastFrameNumber = decodeUnit->frameNumber;
-    } else {
-        // Any frame number greater than m_LastFrameNumber + 1 represents a dropped frame
-        vdec_temp_stats.networkDroppedFrames += decodeUnit->frameNumber - (lastFrameNumber + 1);
-        vdec_temp_stats.totalFrames += decodeUnit->frameNumber - (lastFrameNumber + 1);
-        lastFrameNumber = decodeUnit->frameNumber;
     }
+    uint32_t advance = video_frame_advance(&sequence, (uint32_t) decodeUnit->frameNumber);
+    uint32_t gap = advance ? advance - 1 : 0;
+    vdec_temp_stats.networkDroppedFrames += gap;
+    vdec_temp_stats.totalFrames += gap;
     // Flip stats windows roughly every second
     if (ticksms - vdec_temp_stats.measurementStartTimestamp > 1000) {
         vdec_stat_submit(&vdec_temp_stats, ticksms);
@@ -229,12 +227,14 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         vdec_temp_stats.measurementStartTimestamp = ticksms;
     }
 
-    vdec_temp_stats.receivedFrames++;
-    vdec_temp_stats.totalFrames++;
+    // Ignore repeated samples for network FPS, but still submit every unit to SS4S.
+    if (advance) {
+        vdec_temp_stats.receivedFrames++;
+        vdec_temp_stats.totalFrames++;
+    }
 
-    vdec_temp_stats.totalCaptureLatency += decodeUnit->frameHostProcessingLatency;
+    host_latency_add(&vdec_temp_stats.hostLatency, decodeUnit->frameHostProcessingLatency);
     vdec_temp_stats.totalReassemblyTimeUs += (uint32_t) (decodeUnit->enqueueTimeUs - decodeUnit->receiveTimeUs);
-    vdec_stream_info.has_host_latency |= decodeUnit->frameHostProcessingLatency > 0;
     size_t length = 0;
     for (PLENTRY entry = decodeUnit->bufferList; entry != NULL; entry = entry->next) {
         memcpy(buffer + length, entry->data, entry->length);
@@ -255,15 +255,15 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         vdec_temp_stats.totalSubmitTimeUs += (uint32_t) (LiGetMicroseconds() - decodeUnit->enqueueTimeUs);
         vdec_temp_stats.submittedFrames++;
         if (need_idr_on_resume) {
-            // We dropped at least one frame while the decoder was in a
-            // brief exclusive op (HDR toggle, SizeChanged). Ask for one
-            // IDR so the next frame the decoder sees is a known-good
-            // keyframe instead of a P-frame referencing missing data.
+            // A successfully submitted IDR already restores the reference chain.
             need_idr_on_resume = false;
-            return DR_NEED_IDR;
+            if (decodeUnit->frameType != FRAME_TYPE_IDR) {
+                return DR_NEED_IDR;
+            }
         }
         return DR_OK;
     } else if (result == SS4S_VIDEO_FEED_REQUEST_KEYFRAME) {
+        need_idr_on_resume = false;
         return DR_NEED_IDR;
     } else if (result == SS4S_VIDEO_FEED_NOT_READY) {
         // Transient: the ss4s FeedGuard is in an exclusive op
@@ -282,10 +282,10 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     }
 }
 
-void vdec_stat_submit(const struct VIDEO_STATS *src, unsigned long now) {
+void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     struct VIDEO_STATS stats = *src;
-    unsigned long delta = now - stats.measurementStartTimestamp;
-    if (delta <= 0) { return; }
+    uint32_t delta = now - stats.measurementStartTimestamp;
+    if (delta == 0) { return; }
     stats.totalFps = (float) stats.totalFrames / ((float) delta / 1000);
     stats.receivedFps = (float) stats.receivedFrames / ((float) delta / 1000);
     stats.decodedFps = (float) stats.submittedFrames / ((float) delta / 1000);

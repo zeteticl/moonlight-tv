@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 #include "backend/pcmanager.h"
+#include "video/frame_stats.h"
 
 enum STREAMING_STATE {
     STREAMING_NONE,
@@ -31,8 +32,8 @@ typedef struct VIDEO_STATS {
     uint32_t submittedFrames;
     uint32_t totalReassemblyTimeUs;
     uint32_t totalSubmitTimeUs;
-    unsigned long measurementStartTimestamp;
-    uint32_t totalCaptureLatency;
+    uint32_t measurementStartTimestamp;
+    host_latency_t hostLatency;
     float totalFps;
     float receivedFps;
     float decodedFps;
@@ -44,7 +45,6 @@ typedef struct VIDEO_INFO {
     const char *format;
     int width;
     int height;
-    bool has_host_latency;
     bool has_decoder_latency;
 } VIDEO_INFO;
 

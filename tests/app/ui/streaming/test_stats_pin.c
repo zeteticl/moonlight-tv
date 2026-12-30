@@ -129,11 +129,42 @@ void test_reopening_stats_does_not_show_previous_decoder_latency(void) {
     close_stream();
 }
 
+void test_stats_separate_network_host_and_decoder_samples(void) {
+    open_stream();
+    set_pinned(true);
+    streaming_stats_snapshot_t *sample = calloc(1, sizeof(*sample));
+    TEST_ASSERT_NOT_NULL(sample);
+    sample->epoch = vdec_stats_epoch();
+    sample->info.format = "H.265";
+    sample->stats.receivedFrames = 3;
+    sample->stats.totalFrames = 4;
+    sample->stats.networkDroppedFrames = 1;
+    host_latency_add(&sample->stats.hostLatency, 30);
+    host_latency_add(&sample->stats.hostLatency, 0);
+    host_latency_add(&sample->stats.hostLatency, 50);
+    // Even if the decoder accepts nothing, the host and delivery samples remain valid.
+    streaming_stats_publish(sample);
+    TEST_ASSERT_EQUAL_STRING("25.00%", lv_label_get_text(controller->stats_items.drop_rate));
+    TEST_ASSERT_EQUAL_STRING("avg 4.00 ms", lv_label_get_text(controller->stats_items.host_latency));
+    TEST_ASSERT_EQUAL_STRING("-", lv_label_get_text(controller->stats_items.vdec_latency));
+
+    sample = calloc(1, sizeof(*sample));
+    TEST_ASSERT_NOT_NULL(sample);
+    sample->epoch = vdec_stats_epoch();
+    sample->info.format = "H.265";
+    sample->stats.receivedFrames = sample->stats.totalFrames = 1;
+    streaming_stats_publish(sample);
+    TEST_ASSERT_EQUAL_STRING("0.00%", lv_label_get_text(controller->stats_items.drop_rate));
+    TEST_ASSERT_EQUAL_STRING("not available", lv_label_get_text(controller->stats_items.host_latency));
+    close_stream();
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_up_reaches_pin_and_enter_toggles_it);
     RUN_TEST(test_leaving_pin_does_not_toggle_it);
     RUN_TEST(test_new_stream_starts_unpinned);
     RUN_TEST(test_reopening_stats_does_not_show_previous_decoder_latency);
+    RUN_TEST(test_stats_separate_network_host_and_decoder_samples);
     return UNITY_END();
 }

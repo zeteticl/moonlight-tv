@@ -188,6 +188,12 @@ endif ()
 set(BUILD_SHARED_LIBS ${BUILD_SHARED_CORE_LIBS})
 add_subdirectory(core/moonlight-common-c)
 
+option(MOONLIGHT_LIMIT_IDR_RETRIES "Coalesce repeated keyframe requests during packet loss" ${TARGET_WEBOS})
+if (MOONLIGHT_LIMIT_IDR_RETRIES)
+    include(LimitIdrRetries)
+    moonlight_limit_idr_retries()
+endif ()
+
 # moonlight-common-c selects its monotonic clock with #ifdef HAVE_CLOCK_GETTIME, but its own
 # CMakeLists only computes that value and never passes it to the compiler. Without the definition
 # PltGetMillis() and PltGetMicroseconds() fall back to gettimeofday(), so every stream timeout,

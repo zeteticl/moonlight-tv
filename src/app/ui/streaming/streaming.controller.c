@@ -110,15 +110,18 @@ bool streaming_refresh_stats() {
     lv_label_set_text_fmt(controller->stats_items.rtt, "%d ms (var. %d ms)", dst->rtt, dst->rttVariance);
     lv_label_set_text_fmt(controller->stats_items.net_fps, "%.2f FPS", dst->receivedFps);
 
-    if (dst->submittedFrames) {
+    if (dst->totalFrames) {
         lv_label_set_text_fmt(controller->stats_items.drop_rate, "%.2f%%",
                               (float) dst->networkDroppedFrames / (float) dst->totalFrames * 100);
-        if (info->has_host_latency) {
-            float avgCapLatency = (float) dst->totalCaptureLatency / (float) dst->submittedFrames / 10.0f;
-            lv_label_set_text_fmt(controller->stats_items.host_latency, "avg %.2f ms", avgCapLatency);
-        } else {
-            lv_label_set_text_fmt(controller->stats_items.host_latency, "not available");
-        }
+    } else {
+        lv_label_set_text(controller->stats_items.drop_rate, "-");
+    }
+    if (dst->hostLatency.samples) {
+        lv_label_set_text_fmt(controller->stats_items.host_latency, "avg %.2f ms", host_latency_ms(&dst->hostLatency));
+    } else {
+        lv_label_set_text(controller->stats_items.host_latency, dst->receivedFrames ? "not available" : "-");
+    }
+    if (dst->submittedFrames) {
         if (info->has_decoder_latency) {
             float avgSubmitTime = (float) dst->totalSubmitTimeUs / (float) dst->submittedFrames / 1000.0f;
             lv_label_set_text_fmt(controller->stats_items.vdec_latency, "avg %.2f ms",
@@ -127,9 +130,7 @@ bool streaming_refresh_stats() {
             lv_label_set_text_fmt(controller->stats_items.vdec_latency, "not available");
         }
     } else {
-        lv_label_set_text(controller->stats_items.drop_rate, "-");
-        lv_label_set_text_fmt(controller->stats_items.host_latency, "-");
-        lv_label_set_text_fmt(controller->stats_items.vdec_latency, "-");
+        lv_label_set_text(controller->stats_items.vdec_latency, "-");
     }
     return true;
 }
