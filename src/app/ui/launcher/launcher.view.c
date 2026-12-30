@@ -17,9 +17,6 @@
 
 static void detail_group_add(lv_event_t *event);
 
-#define NAV_WIDTH_EXPANDED 240
-#define NAV_TRANSLATE_OFFSET (NAV_WIDTH_EXPANDED - NAV_WIDTH_COLLAPSED)
-
 lv_obj_t *launcher_win_create(lv_fragment_t *self, lv_obj_t *parent) {
     launcher_fragment_t *controller = (launcher_fragment_t *) self;
     app_ui_t *ui = &controller->global->ui;

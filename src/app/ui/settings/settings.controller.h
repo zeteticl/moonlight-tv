@@ -46,6 +46,7 @@ typedef struct {
 lv_obj_t *settings_win_create(lv_fragment_t *self, lv_obj_t *parent);
 
 extern const lv_fragment_class_t settings_controller_cls;
+extern const lv_fragment_class_t settings_pane_lab_cls;
 extern const lv_fragment_class_t settings_pane_basic_cls;
 extern const lv_fragment_class_t settings_pane_host_cls;
 extern const lv_fragment_class_t settings_pane_input_cls;

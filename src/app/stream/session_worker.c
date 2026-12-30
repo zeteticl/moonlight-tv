@@ -1,4 +1,5 @@
 #include "session_worker.h"
+#include "video/idr_retry.h"
 #include "session_priv.h"
 #include "app.h"
 #include "util/bus.h"
@@ -58,12 +59,15 @@ int session_worker(session_t *session) {
 
     SDL_LockMutex(session->mutex);
     session->player = SS4S_PlayerOpen();
-    SS4S_PlayerSetVideoStatsEnabled(session->player, session->video_stats_enabled);
+    SS4S_PlayerSetVideoStatsEnabled(session->player, session->video_stats_enabled || session->lab.bench);
     SDL_UnlockMutex(session->mutex);
     SS4S_PlayerSetWaitAudioVideoReady(session->player, true);
     SS4S_PlayerSetViewportSize(session->player, app->ui.width, app->ui.height);
     SS4S_PlayerSetUserdata(session->player, app);
 
+#ifdef ML_LAB_IDR
+    ml_lab_limit(session->lab.idr_limit);
+#endif
     int startResult = LiStartConnection(&server->serverInfo, &session->config.stream,
                                         session_connection_callbacks_prepare(session),
                                         &ss4s_dec_callbacks, &ss4s_aud_callbacks, session, 0, session, 0);

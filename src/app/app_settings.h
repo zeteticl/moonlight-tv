@@ -36,7 +36,18 @@ enum {
 #define TOUCHPAD_SPEED_MAX 200
 #define TOUCHPAD_SPEED_DEFAULT 100
 
+typedef struct lab_options_t {
+    bool idr_limit;
+    bool unique_frames;
+    bool resume;
+    bool bitrate;
+    bool bench;
+    bool history;
+    bool system;
+} lab_options_t;
+
 typedef struct app_settings_t {
+    lab_options_t lab;
     STREAM_CONFIGURATION stream;
     int debug_level;
     char *decoder;

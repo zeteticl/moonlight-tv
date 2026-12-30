@@ -37,6 +37,7 @@ typedef struct {
     lv_obj_t *applist, *appload, *apperror;
     lv_obj_t *errortitle, *errorhint, *errordetail;
     lv_obj_t *actions;
+    const char *action_text[3];
 
     lv_obj_t *quit_progress;
 

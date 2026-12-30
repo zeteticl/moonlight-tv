@@ -38,6 +38,7 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
     SDL_memset(session, 0, sizeof(session_t));
     session_config_init(app, &session->config, server, config);
     session->app = app;
+    session->lab = config->lab;
     session->display_width = app->ui.width;
     session->display_height = app->ui.height;
     session->audio_cap = app->ss4s.audio_cap;
@@ -172,7 +173,7 @@ void session_set_video_stats_enabled(session_t *session, bool enabled) {
     if (session != NULL) {
         SDL_LockMutex(session->mutex);
         session->video_stats_enabled = enabled;
-        if (session->player != NULL) {
+        if (session->player != NULL && !session->lab.bench) {
             SS4S_PlayerSetVideoStatsEnabled(session->player, enabled);
         }
         SDL_UnlockMutex(session->mutex);

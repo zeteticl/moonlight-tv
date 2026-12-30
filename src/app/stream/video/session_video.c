@@ -1,4 +1,6 @@
 #include "session_video.h"
+#include "idr_retry.h"
+#include "lab_log.h"
 
 #include <stddef.h>
 
@@ -29,6 +31,8 @@ static SS4S_Player *player = NULL;
 static unsigned char *buffer = NULL;
 static size_t buffer_size = 0;
 static video_sequence_t sequence;
+static lab_window_t metrics;
+static lab_log_t lab_log;
 // Set when SS4S_PlayerVideoFeed returns NOT_READY (decoder is in an
 // exclusive op like HDR toggle or resolution change). Consumed on the
 // next successful Feed: we ask Limelight for one IDR so the decoder
@@ -158,6 +162,12 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
 
     switch (SS4S_PlayerVideoOpen(player, &info)) {
         case SS4S_VIDEO_OPEN_OK: {
+            metrics = (lab_window_t){0};
+            lab_log_open(&lab_log, app->settings.conf_dir, session->lab.bench, session->lab.history,
+                         session->lab.system);
+            if (!lab_log.file && (session->lab.bench || session->lab.history || session->lab.system)) {
+                commons_log_warn("Session", "Unable to open local Lab log");
+            }
             // Let the overlay name the codec before the first once-a-second update
             struct VIDEO_STATS empty;
             memset(&empty, 0, sizeof(empty));
@@ -178,6 +188,7 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
 void vdec_delegate_cleanup() {
     assert(player != NULL);
     vdec_buffer_free();
+    lab_log_close(&lab_log);
     SS4S_PlayerVideoClose(player);
     session = NULL;
 }
@@ -220,7 +231,11 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     vdec_temp_stats.totalFrames += gap;
     // Flip stats windows roughly every second
     if (ticksms - vdec_temp_stats.measurementStartTimestamp > 1000) {
+#ifdef ML_LAB_IDR
+        metrics.retries = ml_lab_requests();
+#endif
         vdec_stat_submit(&vdec_temp_stats, ticksms);
+        metrics = (lab_window_t){0};
 
         // Move this window into the last window slot and clear it for next window
         memset(&vdec_temp_stats, 0, sizeof(vdec_temp_stats));
@@ -228,23 +243,29 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     }
 
     // Ignore repeated samples for network FPS, but still submit every unit to SS4S.
-    if (advance) {
+    metrics.arrivals++;
+    if (advance || !session->lab.unique_frames) {
         vdec_temp_stats.receivedFrames++;
         vdec_temp_stats.totalFrames++;
     }
 
     host_latency_add(&vdec_temp_stats.hostLatency, decodeUnit->frameHostProcessingLatency);
     vdec_temp_stats.totalReassemblyTimeUs += (uint32_t) (decodeUnit->enqueueTimeUs - decodeUnit->receiveTimeUs);
+    uint64_t copy_start = lab_log.bench ? LiGetMicroseconds() : 0;
     size_t length = 0;
     for (PLENTRY entry = decodeUnit->bufferList; entry != NULL; entry = entry->next) {
         memcpy(buffer + length, entry->data, entry->length);
         length += entry->length;
     }
+    if (lab_log.bench) metrics.copy_us += LiGetMicroseconds() - copy_start;
+    metrics.bytes += length;
     SS4S_VideoFeedFlags flags = SS4S_VIDEO_FEED_DATA_FRAME_START | SS4S_VIDEO_FEED_DATA_FRAME_END;
     if (decodeUnit->frameType == FRAME_TYPE_IDR) {
         flags |= SS4S_VIDEO_FEED_DATA_KEYFRAME;
     }
+    uint64_t feed_start = lab_log.bench ? LiGetMicroseconds() : 0;
     SS4S_VideoFeedResult result = SS4S_PlayerVideoFeed(player, buffer, length, flags);
+    if (lab_log.bench) metrics.feed_us += LiGetMicroseconds() - feed_start;
     if (result == SS4S_VIDEO_FEED_OK) {
         if (vdec_stream_info.width == 0 || vdec_stream_info.height == 0) {
             stream_info_parse_size(decodeUnit, &vdec_stream_info);
@@ -257,12 +278,14 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         if (need_idr_on_resume) {
             // A successfully submitted IDR already restores the reference chain.
             need_idr_on_resume = false;
-            if (decodeUnit->frameType != FRAME_TYPE_IDR) {
+            if (!session->lab.resume || decodeUnit->frameType != FRAME_TYPE_IDR) {
+                metrics.refreshes++;
                 return DR_NEED_IDR;
             }
         }
         return DR_OK;
     } else if (result == SS4S_VIDEO_FEED_REQUEST_KEYFRAME) {
+        metrics.refreshes++;
         need_idr_on_resume = false;
         return DR_NEED_IDR;
     } else if (result == SS4S_VIDEO_FEED_NOT_READY) {
@@ -273,6 +296,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         // down the stream on a routine HDR toggle, and avoids spamming
         // NEED_IDR on every dropped frame for the duration of the
         // toggle.
+        metrics.pauses++;
         need_idr_on_resume = true;
         return DR_OK;
     } else {
@@ -293,13 +317,13 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     // Epoch before enabled: a switch-on bumps the epoch first, so seeing it enabled here means any
     // sample queried below was taken after ss4s cleared its counter, or carries a stale epoch.
     int epoch = vdec_stats_epoch();
-    if (!SDL_AtomicGet(&vdec_stats_enabled)) {
-        // Nothing is sampled while hidden
+    bool visible = SDL_AtomicGet(&vdec_stats_enabled) != 0;
+    if (!visible && !lab_log.file) {
         return;
     }
     struct VIDEO_INFO info = vdec_stream_info;
     int latencyUs = 0;
-    if (SS4S_PlayerGetVideoLatency(player, 0, &latencyUs)) {
+    if ((visible || lab_log.bench) && SS4S_PlayerGetVideoLatency(player, 0, &latencyUs)) {
         stats.avgDecoderLatency = (float) latencyUs / 1000.0f;
         info.has_decoder_latency = true;
     } else {
@@ -307,7 +331,14 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
         stats.avgDecoderLatency = 0;
         info.has_decoder_latency = false;
     }
-    vdec_stats_post(&stats, &info, epoch);
+    lab_log_sample(&lab_log, &metrics, delta, stats.networkDroppedFrames, stats.submittedFrames,
+                   stats.hostLatency.total, stats.totalSubmitTimeUs, info.has_decoder_latency ? latencyUs : -1,
+                   stats.rtt, stats.rttVariance);
+    if (visible) {
+        stats.showVideoMbps = session->lab.bitrate;
+        stats.videoMbps = (float)lab_mbps(metrics.bytes, delta);
+        vdec_stats_post(&stats, &info, epoch);
+    }
 }
 
 void stream_info_parse_size(PDECODE_UNIT decodeUnit, struct VIDEO_INFO *info) {

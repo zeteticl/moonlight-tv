@@ -1,16 +1,16 @@
 {
     "id": "@WEBOS_APPINFO_ID@",
     "version": "@PROJECT_VERSION@",
-    "vendor": "Mariotaku Lee",
+    "vendor": "Moonlight Lab (unofficial)",
     "type": "native",
     "main": "bin/moonlight",
-    "title": "Moonlight",
+    "title": "Moonlight Lab",
     "icon": "icon.png",
     "iconColor": "#ffffff",
     "largeIcon": "icon_large.png",
     "splashBackground": "splash.png",
-    "dialAppName": "Moonlight",
-    "appDescription": "Open Source NVIDIA GameStream Client",
+    "dialAppName": "Moonlight Lab",
+    "appDescription": "Unofficial Moonlight TV test build with local stream diagnostics",
     "supportTouchMode": "full",
     "useAllMouseButtons": true
 }

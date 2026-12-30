@@ -38,6 +38,7 @@ struct session_t {
     /** Guarded by `mutex`: the worker sets and clears it around the player's lifetime */
     SS4S_Player *player;
     /** Guarded by `mutex`: whether the UI wants video stats, applied to the player as soon as it opens */
+    lab_options_t lab;
     bool video_stats_enabled;
 };
 

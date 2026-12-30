@@ -4,7 +4,7 @@
 #include <webosi18n_C.h>
 
 static ResBundleC *bundle = NULL;
-static char locale_[8] = "\0";
+static char locale_[32] = "\0";
 static char language[4] = "\0";
 
 const char *locstr(const char *msgid) {
@@ -23,7 +23,9 @@ void i18n_setlocale(const char *locale) {
     }
     const char *home = SDL_getenv("HOME");
     if (!home) return;
-    SDL_memcpy(locale_, locale, strlen(locale) + 1);
+    if (!SDL_strcasecmp(locale, "zh-HK") || !SDL_strcasecmp(locale, "zh_HK") ||
+        !SDL_strncasecmp(locale, "zh-Hant", 7)) locale = "zh-TW";
+    SDL_strlcpy(locale_, locale, sizeof(locale_));
     bundle = resBundle_createWithRootPath(locale, "cstrings.json", home);
     if (SDL_strlen(locale) > 2) {
         SDL_memcpy(language, locale, 2);

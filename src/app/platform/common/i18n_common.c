@@ -22,6 +22,7 @@ static const i18n_entry_t i18n_locales[] = {
         {"ro", "Română"},
         {"ru", "Русский"},
         {"tr", "Türkçe"},
+        {"zh-TW", "繁體中文（Lab）"},
         {"zh-CN", "简体中文",
 #if OS_WINDOWS
                 .font =        "Microsoft YaHei"

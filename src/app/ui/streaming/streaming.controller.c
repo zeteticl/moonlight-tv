@@ -108,7 +108,11 @@ bool streaming_refresh_stats() {
     lv_label_set_text_fmt(controller->stats_items.audio, "%s, %s (%s)", audio_stream_info.format,
                           audio_stream_info.channels, SS4S_ModuleInfoGetId(app->ss4s.selection.audio_module));
     lv_label_set_text_fmt(controller->stats_items.rtt, "%d ms (var. %d ms)", dst->rtt, dst->rttVariance);
-    lv_label_set_text_fmt(controller->stats_items.net_fps, "%.2f FPS", dst->receivedFps);
+    if (dst->showVideoMbps) {
+        lv_label_set_text_fmt(controller->stats_items.net_fps, "%.1f FPS / %.1f Mbps", dst->receivedFps, dst->videoMbps);
+    } else {
+        lv_label_set_text_fmt(controller->stats_items.net_fps, "%.2f FPS", dst->receivedFps);
+    }
 
     if (dst->totalFrames) {
         lv_label_set_text_fmt(controller->stats_items.drop_rate, "%.2f%%",

@@ -41,6 +41,8 @@ typedef struct {
 } ui_userevent_t;
 
 #define NAV_WIDTH_COLLAPSED 44
+#define NAV_WIDTH_EXPANDED 240
+#define NAV_TRANSLATE_OFFSET (NAV_WIDTH_EXPANDED - NAV_WIDTH_COLLAPSED)
 #define NAV_LOGO_SIZE 24
 
 const lv_img_dsc_t *ui_logo_src();

@@ -3,6 +3,8 @@
 //
 
 #include "app.h"
+#include "ui/root.h"
+#include "host_card.h"
 #include "appitem.view.h"
 #include "apps.controller.h"
 #include "launcher.controller.h"
@@ -174,6 +176,11 @@ static void apps_controller_dtor(lv_fragment_t *self) {
     }
 }
 
+static void resize_host_card(lv_event_t *event) {
+    host_card_resize(lv_event_get_current_target(event), lv_event_get_user_data(event),
+                     LV_DPX(NAV_TRANSLATE_OFFSET));
+}
+
 static lv_obj_t *apps_view(lv_fragment_t *self, lv_obj_t *container) {
     apps_fragment_t *controller = (apps_fragment_t *) self;
     lv_obj_t *view = lv_obj_create(container);
@@ -203,35 +210,10 @@ static lv_obj_t *apps_view(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_center(appload);
 
     lv_obj_t *apperror = controller->apperror = lv_obj_create(view);
-    lv_obj_add_flag(apperror, LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_size(apperror, LV_PCT(80), LV_PCT(60));
-    lv_obj_center(apperror);
-    lv_obj_set_flex_flow(apperror, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(apperror, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *errortitle = controller->errortitle = lv_label_create(apperror);
-    lv_obj_set_width(errortitle, LV_PCT(100));
-    lv_obj_set_style_text_font(errortitle, lv_theme_get_font_large(apperror), 0);
-    lv_obj_t *errorlabel = controller->errorhint = lv_label_create(apperror);
-    lv_obj_set_width(errorlabel, LV_PCT(100));
-    lv_obj_t *errordetail = controller->errordetail = lv_label_create(apperror);
-    lv_obj_set_style_border_width(errordetail, LV_DPX(2), 0);
-    lv_obj_set_style_border_opa(errordetail, LV_OPA_50, 0);
-    lv_obj_set_style_border_color(errordetail, lv_palette_main(LV_PALETTE_BLUE_GREY), 0);
-    lv_obj_set_style_pad_all(errordetail, LV_DPX(10), 0);
-    lv_obj_set_style_radius(errordetail, LV_DPX(20), 0);
-    lv_obj_set_width(errordetail, LV_PCT(100));
-    lv_obj_set_flex_grow(errordetail, 1);
-
-    lv_obj_t *actions = controller->actions = lv_btnmatrix_create(apperror);
-    lv_obj_set_style_outline_width(actions, 0, 0);
-    lv_obj_set_style_outline_width(actions, 0, LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_pad_all(actions, LV_DPX(5), LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_border_side(actions, LV_BORDER_SIDE_NONE, 0);
-    const lv_font_t *font = lv_obj_get_style_text_font(actions, LV_PART_ITEMS);
-    lv_obj_set_height(actions, lv_font_get_line_height(font) + LV_DPI_DEF / 10 + LV_DPX(5) * 2);
-    lv_obj_set_style_max_width(actions, LV_PCT(100), 0);
-    lv_obj_add_flag(actions, LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_btnmatrix_set_btn_ctrl_all(actions, LV_BTNMATRIX_CTRL_CLICK_TRIG | LV_BTNMATRIX_CTRL_NO_REPEAT);
+    host_card_content(apperror, &controller->errortitle, &controller->errorhint,
+                      &controller->errordetail, &controller->actions);
+    lv_obj_add_event_cb(view, resize_host_card, LV_EVENT_SIZE_CHANGED, apperror);
+    host_card_resize(view, apperror, LV_DPX(NAV_TRANSLATE_OFFSET));
 
     set_actions(controller, actions_apps_none, NULL);
 
@@ -433,13 +415,10 @@ static void update_view_state(apps_fragment_t *controller) {
         case SERVER_STATE_OFFLINE: {
             // server has error
             show_error(controller, locstr("Offline"),
-                       locstr("Press \"Wake\" to send Wake-on-LAN packet to turn the computer on if it supports this feature, "
-                              "press \"Retry\" to connect again.\n\n"
-                              "Try restart your computer if these doesn't work."),
+                       locstr("Wake sends a Wake-on-LAN packet if your PC supports it. Choose Retry to reconnect."),
                        NULL);
 
             set_actions(controller, action_labels_offline, action_callbacks_offline);
-            lv_btnmatrix_clear_btn_ctrl(controller->actions, 0, LV_BTNMATRIX_CTRL_DISABLED);
             lv_group_focus_obj(controller->actions);
             lv_obj_add_state(controller->actions, LV_STATE_FOCUS_KEY);
             break;
@@ -481,9 +460,8 @@ static void show_error(apps_fragment_t *fragment, const char *title, const char 
     lv_obj_clear_flag(fragment->actions, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_state(fragment->actions, LV_STATE_DISABLED);
 
-    lv_obj_set_style_opa(fragment->errordetail, detail ? LV_OPA_100 : LV_OPA_0, 0);
-    lv_label_set_text_static(fragment->errortitle, title);
-    lv_label_set_text_static(fragment->errorhint, hint);
+    host_card_text(fragment->errortitle, fragment->errorhint, fragment->errordetail,
+                   title, hint, detail);
 }
 
 static void appload_started(void *userdata) {
@@ -698,6 +676,7 @@ static void actions_click_cb(lv_event_t *event) {
     apps_fragment_t *controller = lv_event_get_user_data(event);
     uint16_t index = lv_btnmatrix_get_selected_btn(controller->actions);
     const action_cb_t *actions = lv_obj_get_user_data(controller->actions);
+    if (!actions || index >= 2 || !controller->action_text[index] || !controller->action_text[index][0]) return;
     actions[index](controller, controller->actions, index);
 }
 
@@ -809,12 +788,18 @@ static void app_detail_click_cb(lv_event_t *event) {
 }
 
 static void set_actions(apps_fragment_t *controller, const char **labels, const action_cb_t *callbacks) {
-    lv_btnmatrix_set_map(controller->actions, labels);
-    int num_actions = 0;
-    for (int i = 0; labels[i][0] != '\0'; i++) {
-        num_actions++;
+    unsigned count = 0;
+    while (labels[count][0] && count + 1 < sizeof(controller->action_text) / sizeof(controller->action_text[0])) {
+        controller->action_text[count] = locstr(labels[count]);
+        count++;
     }
-    lv_obj_set_style_min_width(controller->actions, LV_PCT(20 * num_actions), 0);
+    controller->action_text[count] = "";
+    lv_btnmatrix_set_map(controller->actions, controller->action_text);
+    lv_btnmatrix_clear_btn_ctrl_all(controller->actions, LV_BTNMATRIX_CTRL_DISABLED);
+    lv_btnmatrix_set_btn_ctrl_all(controller->actions, LV_BTNMATRIX_CTRL_CLICK_TRIG | LV_BTNMATRIX_CTRL_NO_REPEAT);
+    if (lv_btnmatrix_get_selected_btn(controller->actions) >= count && count > 0) {
+        lv_btnmatrix_set_selected_btn(controller->actions, 0);
+    }
     lv_obj_set_user_data(controller->actions, (void *) callbacks);
 }
 

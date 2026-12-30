@@ -83,6 +83,13 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->hevc = true;
     config->av1 = false;
     config->stick_deadzone = 7;
+    config->lab.system = false;
+    config->lab.history = false;
+    config->lab.bench = false;
+    config->lab.bitrate = true;
+    config->lab.resume = true;
+    config->lab.unique_frames = true;
+    config->lab.idr_limit = true;
 
     config->conf_dir = conf_dir;
     config->ini_path = path_join(conf_dir, CONF_NAME_MOONLIGHT);
@@ -136,6 +143,13 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "swap_abxy", config->swap_abxy);
     ini_write_int(fp, "stick_deadzone", config->stick_deadzone);
     ini_write_bool(fp, "syskey_capture", config->syskey_capture);
+    ini_write_bool(fp, "lab_system", config->lab.system);
+    ini_write_bool(fp, "lab_history", config->lab.history);
+    ini_write_bool(fp, "lab_bench", config->lab.bench);
+    ini_write_bool(fp, "lab_bitrate", config->lab.bitrate);
+    ini_write_bool(fp, "lab_resume", config->lab.resume);
+    ini_write_bool(fp, "lab_unique_frames", config->lab.unique_frames);
+    ini_write_bool(fp, "lab_idr_limit", config->lab.idr_limit);
 
     ini_write_section(fp, "video");
     ini_write_string(fp, "decoder", config->decoder);
@@ -321,6 +335,20 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         }
     } else if (INI_NAME_MATCH("swap_abxy")) {
         config->swap_abxy = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_idr_limit")) {
+        config->lab.idr_limit = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_unique_frames")) {
+        config->lab.unique_frames = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_resume")) {
+        config->lab.resume = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_bitrate")) {
+        config->lab.bitrate = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_bench")) {
+        config->lab.bench = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_history")) {
+        config->lab.history = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_system")) {
+        config->lab.system = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("syskey_capture")) {
         config->syskey_capture = INI_IS_TRUE(value);
     } else if (INI_FULL_MATCH("video", "decoder")) {

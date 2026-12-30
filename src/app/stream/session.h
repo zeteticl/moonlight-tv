@@ -36,6 +36,8 @@ typedef struct VIDEO_STATS {
     host_latency_t hostLatency;
     float totalFps;
     float receivedFps;
+    float videoMbps;
+    bool showVideoMbps;
     float decodedFps;
     float avgDecoderLatency;
     uint32_t rtt, rttVariance;

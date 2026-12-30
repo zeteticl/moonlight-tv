@@ -25,3 +25,7 @@ static inline bool idr_retry_due(idr_retry_t *retry, bool new_loss, uint64_t now
     retry->pending = false;
     return true;
 }
+
+// Set before LiStartConnection. Read and drain only on the direct-submit receive thread.
+void ml_lab_limit(bool on);
+unsigned ml_lab_requests(void);

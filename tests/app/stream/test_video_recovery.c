@@ -131,6 +131,10 @@ static void test_measurements(void) {
 }
 
 int main(void) {
+#ifdef RUNTIME_OFF
+    extern void ml_lab_limit(bool);
+    ml_lab_limit(false);
+#endif
     test_measurements();
     test_recovery();
     puts("PASS video sequence, host latency, IDR retry and recovery");

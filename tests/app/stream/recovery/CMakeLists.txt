@@ -24,3 +24,6 @@ endfunction()
 
 add_recovery_replay(test_recovery_stock "${core}/src/VideoDepacketizer.c" 0)
 add_recovery_replay(test_recovery_limited "${limited_source}" 1)
+
+add_recovery_replay(test_recovery_switched_off "${limited_source}" 0)
+target_compile_definitions(test_recovery_switched_off PRIVATE RUNTIME_OFF=1)

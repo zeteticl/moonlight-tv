@@ -9,10 +9,10 @@ char *path_assets() {
 
 char *path_pref(bool *persistent) {
     const char *basedir = SDL_getenv("HOME");
-    char *confdir = path_join(basedir, "conf");
+    char *confdir = path_join(basedir, "conf-lab");
     if (path_dir_ensure(confdir) == -1) {
         free(confdir);
-        confdir = strdup("/tmp/moonlight-tv/conf");
+        confdir = strdup("/tmp/moonlight-lab/conf");
         path_dir_ensure(confdir);
         *persistent = false;
     } else {
@@ -23,10 +23,10 @@ char *path_pref(bool *persistent) {
 
 char *path_cache() {
     const char *basedir = SDL_getenv("HOME");
-    char *cachedir = path_join(basedir, "cache");
+    char *cachedir = path_join(basedir, "cache-lab");
     if (path_dir_ensure(cachedir) == -1) {
         free(cachedir);
-        cachedir = strdup("/tmp/moonlight-tv/cache");
+        cachedir = strdup("/tmp/moonlight-lab/cache");
         path_dir_ensure(cachedir);
     }
     return cachedir;
