@@ -104,7 +104,7 @@ pub struct Sink {
     cancelled: extern "C" fn() -> i32,
 }
 struct Session {
-    guard_60: bool,
+    timing_flags: u32,
     config: Config,
     settings: Settings,
     mode: u32,
@@ -185,7 +185,7 @@ impl Launch {
             )
             .ok()?;
         Some(Session {
-            guard_60: false,
+            timing_flags: 0,
             config,
             settings,
             mode: self.mode,
@@ -324,6 +324,9 @@ fn video_worker(rx: sync::Receiver<Job>, sink: Sink, mut policy: Policy) {
             invalidate(2);
             continue;
         }
+        if key {
+            policy.resume();
+        }
         let delay = policy.delay(
             last.map(|t: Instant| micros(job.queued.saturating_duration_since(t))),
             age,
@@ -406,7 +409,8 @@ async fn run(
     moonlight_common::proto::stream::video::lab::reset(cfg.details);
     transport::configure(cfg.mode, cfg.rate_mode);
     let mut policy = Policy::new(cfg.mode, cfg.settings.fps);
-    policy.set_guard(cfg.guard_60 && cfg.settings.fps == 60);
+    policy.set_guard(cfg.timing_flags & 1 != 0 && cfg.settings.fps == 60);
+    policy.tune(cfg.timing_flags);
     let connecting = MoonlightStream::connect(
         cfg.config,
         cfg.settings,
@@ -613,7 +617,7 @@ pub unsafe extern "C" fn ml_rs_start_v2(launch: *const Launch, sink: *const Sink
         let Some(mut session) = (unsafe { (*launch).copy() }) else {
             return -301;
         };
-        session.guard_60 = guard != 0;
+        session.timing_flags = guard;
         let sink = unsafe { *sink };
         let Ok(mut running) = RUNNING.lock() else {
             return -305;

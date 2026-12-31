@@ -58,7 +58,7 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
         app->settings.lab.sweep_left = app->settings.lab.sweep_right = false;
         if (session->config.view_only) l->sweep_left=l->sweep_right=false;
         app->settings.lab.suite=0;
-        lab_test_start(l);
+        lab_test_start(l,lab_host_key(server->uuid),gs_app->id);
         if(l->plan_len) memset(app->settings.lab.picture,0,sizeof(l->picture));
         if(l->rate_mode!=2) l->rate_mode=0;
         l->dashboard=l->compare=l->pin_stats=true;
@@ -69,10 +69,17 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
     }
     if (!l->auto_test) l->sweep_left=l->sweep_right=false;
     if(l->rate_mode==3) l->rate_mode=server->isGfe?1:0;
-    if(l->audio_queue==3) l->audio_queue=(l->auto_test || l->engine>=LAB_RUST)?1:0;
-    l->queued_video = l->engine != LAB_DIRECT;
     if (l->adaptive_rate && l->cap_mbps && session->config.stream.bitrate > l->cap_mbps * 1000)
         session->config.stream.bitrate = l->cap_mbps * 1000;
+    if (l->auto_engine && !l->auto_test) {
+        STREAM_CONFIGURATION *cfg=&session->config.stream;
+        int mode=lab_auto_engine(lab_host_key(server->uuid),gs_app->id,cfg->width,cfg->height,
+                                 cfg->fps,cfg->bitrate,l->rate_mode,l->audio_queue,
+                                 !server->isGfe,&l->audio_queue);
+        if (mode>=0) l->engine=mode;
+    }
+    if(l->audio_queue==3) l->audio_queue=(l->auto_test || l->engine>=LAB_RUST)?1:0;
+    l->queued_video = l->engine != LAB_DIRECT;
     session->display_width = app->ui.width;
     session->display_height = app->ui.height;
     session->audio_cap = app->ss4s.audio_cap;

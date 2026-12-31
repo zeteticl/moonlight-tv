@@ -78,17 +78,15 @@ static void lab_connection_changed(lv_event_t *e) {
 START(engines)
     lv_obj_t *recommended = CHECK("Use recommended connection",recommended);
     lv_obj_add_event_cb(recommended,lab_connection_changed,LV_EVENT_VALUE_CHANGED,NULL);
-    NOTE("Use C - Low delay, 60 FPS guard and Matched bitrate for normal play. Turn off to use your saved mode, guard, budget and engine profile.");
-    NOTE("Auto Test uses the saved controls below. Turn off the recommendation to edit them.");
+    NOTE("Use C - Low delay, 60 FPS guard and Matched bitrate. Auto Engine in Tuning can override the mode after a matching test.");
+    NOTE("Turn this off to edit the controls below or use a profile. Auto Test uses the saved controls.");
 #ifdef ML_DUAL_CORE
     CHOICE("Streaming core and video mode",engine,
            {"C - Direct",0},{"C - Queued",1},{"C - Adaptive",2},{"C - Low delay",3},{"C - Smooth",4},
            {"Rust Standard",5},{"Rust Low Delay",6},{"Rust Adaptive",7},{"Rust Recovery",8});
     lv_obj_add_flag(lv_obj_get_child(v,-1),LV_OBJ_FLAG_USER_2);
     NOTE("Rust is experimental. Use Sunshine or Apollo. For NVIDIA GameStream or a failed connection, select C - Direct.");
-    NOTE("Rust Standard holds 4 jobs in its decoder queue. Low Delay holds 2 and requests a fresh frame if it falls behind.");
     NOTE("Rust Adaptive varies pacing up to 3.5 ms. Recovery allows 4.5 ms and can request a keyframe early when multiple frames remain incomplete.");
-    NOTE("With the retry limit on, Recovery waits 200 ms between keyframe requests. Other Rust modes wait 300 ms.");
     CHECK("Log Rust queue and recovery details",rust_diagnostics);
     NOTE("Also enable Stream logging or Bitrate history in Moonlight Lab. Includes queue overflows and skipped frames.");
 #else
@@ -97,9 +95,9 @@ START(engines)
 #endif
     lv_obj_add_flag(CHECK("60 FPS guard",guard_60),LV_OBJ_FLAG_USER_2);
     NOTE("At 60 FPS, skip extra frame copies when possible and limit pacing waits to 1 ms. Turn off to compare on the next stream.");
-    NOTE("For a controlled test, set Menus & Profiles to Manual. Changes apply at the next connection.");
+    NOTE("To use a manual mode, set the profile in Interface > Layout to Manual and turn off Auto Engine. Reconnect to apply.");
     NOTE("Common C modes only. Direct feeds video on arrival. Queued moves decoding work to a separate thread.");
-    NOTE("Adaptive waits up to 2 ms for early frames. Smooth allows 5 ms. Low delay skips the wait and clears sustained backlogs sooner.");
+    NOTE("Low delay skips pacing. To change the timing of Adaptive and Smooth, open Tuning.");
     CHOICE("Video bitrate budget",rate_mode,{"Matched",0},{"Engine default",1},{"Fixed video",2},{"Auto by host",3});
     lv_obj_add_flag(lv_obj_get_child(v,-1),LV_OBJ_FLAG_USER_2);
     lab_engine_controls(v);
@@ -174,11 +172,29 @@ START(auto_test)
 #endif
 END(auto_test)
 
-START(recover)
-    CHECK("Reduce idle polling",idle_stream);
-    NOTE("After 500 ms without input during a stream, check controls every 3 ms instead of 1 ms. Turn off for the quickest first input.");
+START(tuning)
+    CHECK("Auto Engine",auto_engine);
+    NOTE("Use the winning Auto Test mode for this PC and game until exit. Match resolution, FPS, bitrate, budget and audio. Otherwise keep the selected mode.");
+    CHECK("Frame pacing",pacing);
+    CHECK("Adaptive jitter buffer",jitter_buffer);
+    NOTE("Adaptive and Smooth wait up to 2 and 5 ms for early frames. Rust Adaptive and Recovery allow 3.5 and 4.5 ms. The buffer shortens these waits on steady streams.");
     CHECK("Catch up after a burst",catchup);
-    NOTE("Common C skips optional smoothing while a backlog clears. In Low delay, a shrinking queue can recover without a new keyframe.");
+    CHECK("Catch up after FEC repair",fec_drain);
+    NOTE("Common C can skip pacing after a burst or for three frames after a packet repair. Error correction stays on.");
+#ifdef ML_DUAL_CORE
+    CHECK("Rust queue catch-up",rust_drain);
+    NOTE("Skip pacing after a queue builds up or a keyframe arrives. Rust Standard and Low Delay already skip pacing.");
+#endif
+    CHECK("Fast recovery",fast_keyframe);
+    NOTE("With the video watchdog on, request a keyframe after 750 ms without video once playback has started.");
+    CHECK("Smart bitrate",smart_rate);
+    NOTE("With adaptive bitrate on, wait for three poor samples before cutting 10%. At 10% frame loss or more, allow a larger cut after two samples.");
+    CHECK("Reduce idle polling",idle_stream);
+    CHECK("Extra CPU savings",quiet_cpu);
+    NOTE("Idle polling checks input every 3 ms after 0.5 s of inactivity. Extra savings extends this to 6 ms after 2 s and can delay the first input.");
+END(tuning)
+
+START(recover)
     CHECK("Adaptive bitrate",adaptive_rate);
     CHECK("Hold bitrate for local or unclear delays",protect_local);
     NOTE("Hold the rate when the TV queue backs up or a gap has no network evidence. High RTT with jitter can still reduce it.");
@@ -186,10 +202,10 @@ START(recover)
     CHOICE("Minimum rate",floor_mbps,{"2 Mbps",2},{"5 Mbps",5},{"8 Mbps",8},{"10 Mbps",10});
     CHOICE("Maximum rate",cap_mbps,{"Use stream setting",0},{"10 Mbps",10},{"15 Mbps",15},{"20 Mbps",20},{"30 Mbps",30},{"40 Mbps",40},{"60 Mbps",60});
     NOTE("The lower of the stream setting and maximum wins. If it is below the minimum, Lab uses that lower rate.");
-    CHOICE("Reduce after two poor samples",priority,{"Low latency - 1% gaps",0},{"Balanced - 2% gaps",1},{"Quality - 4% gaps",2});
+    CHOICE("Gap threshold to reduce bitrate",priority,{"Low latency - 1% gaps",0},{"Balanced - 2% gaps",1},{"Quality - 4% gaps",2});
     CHOICE("Increase after stable samples",recovery,{"Slow - 12 samples",0},{"Normal - 8 samples",1},{"Fast - 4 samples",2});
     CHECK("Watch for stalled video",watchdog);
-    NOTE("Request a fresh frame after 2.5 seconds without accepted video. With retries enabled, reconnect after 8 seconds.");
+    NOTE("Request a keyframe after 2.5 s without video. Fast recovery shortens this delay. Retries start after 8 s.");
     CHOICE("Automatic reconnect",retry,{"Off",0},{"Once",1},{"Twice",2});
     NOTE("Retries a dropped stream after 1.5 s, then 3 s. Leaving the game cancels pending retries.");
     CHECK("Try H.264 on reconnect",fallback);
@@ -211,7 +227,7 @@ START(monitor)
     NOTE("Input FPS counts received frames. Sent FPS counts frames accepted by the player, not frames displayed. Late counts handoffs longer than one frame, including queue time.");
     NOTE("Enable App CPU and memory in Moonlight Lab for process load, memory change and available sensors. Zone 0 may measure a different component.");
     CHECK("Quick video mode in the stream menu",quick);
-    NOTE("Cycle video modes for your next connection. This selects Manual and leaves the current stream unchanged.");
+    NOTE("Cycle modes for the next connection. This selects Manual and turns off Auto Engine.");
     pref_title_label(v,"Last logged connection");
     char report[768];
     lab_log_report(report,sizeof(report));
@@ -233,13 +249,13 @@ START(touch)
 END(touch)
 
 START(layout)
-    NOTE("For menu speed, cover downloads and the UI benchmark, open UI Performance.");
+    NOTE("For menu speed, cover downloads and the UI benchmark, open Interface > Performance.");
     CHECK("Keep the sidebar open",sidebar);
     CHECK("Compact game grid",compact);
     CHECK("Recent games first",recents);
     NOTE("Shows up to three recent games on each PC. Reopen the launcher for layout changes.");
     CHOICE("Engine profile",profile,{"Manual - use Stream Engines",0},{"Action - Low delay",1},{"Balanced - Adaptive",2},{"Cinema - Smooth",3},{"Auto - recall or use FPS",4});
-    NOTE("To use an engine profile, turn off Use recommended connection in Stream Engines. Picture quality stays the same.");
+    NOTE("To use an engine profile, turn off Use recommended connection in Moonlight Lab > Engines. Picture quality stays the same.");
     CHOICE("Remember profiles",remember,{"Off",0},{"Per PC",1},{"Per game on this PC",2});
     NOTE("Play with a profile, then choose Auto to recall it. With no saved profile, Auto uses Balanced at 60 FPS or higher and Cinema below 60.");
     NOTE("Recents and profiles share 12 local entries. No game titles or PC addresses are stored in this list.");

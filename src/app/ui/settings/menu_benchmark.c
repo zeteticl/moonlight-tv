@@ -64,10 +64,8 @@ static void select_row(benchmark_t *b,lv_obj_t *row,bool repeat) {
 static void nav_style(settings_controller_t *c) {
     for (unsigned i=0;i<lv_obj_get_child_cnt(c->nav);i++) {
         lv_obj_t *row=lv_obj_get_child(c->nav,i);
-        if (menu_current()->no_scroll_anim) {
-            lv_anim_del(row,NULL);
-            lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLL_ON_FOCUS);
-        } else lv_obj_add_flag(row,LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+        if (menu_current()->no_scroll_anim) lv_anim_del(row,NULL);
+        lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     }
 }
 
@@ -199,7 +197,7 @@ static void perform(benchmark_t *b) {
                 if (tile && lv_obj_has_class(tile,&lv_btn_class)) lv_event_send(tile,LV_EVENT_CLICKED,NULL);
                 else r->incorrect++;
             }
-        } else if (k==17) select_row(b,row_for(b,&settings_pane_recover_cls),false);
+        } else if (k==17) settings_show_section(c,2);
         else {
             lv_obj_t *view=c->pages.active ? c->pages.active->obj : NULL;
             lv_obj_t *dd=NULL;

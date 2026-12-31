@@ -10,6 +10,21 @@
 #define CHECK(x) do {if (!(x)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}} while(0)
 
 int main(void) {
+    lab_options_t manual={.recommended=true,.auto_engine=true,.profile=4};
+    lab_select_manual(&manual,LAB_ADAPT);
+    CHECK(!manual.auto_engine && !manual.recommended && !manual.profile && manual.engine==LAB_ADAPT);
+    lab_policy_t tuned={.last_submit=100000,.last_arrival=100000,.adaptive_slack=true,.smart_rate=true};
+    lab_slack(&tuned,116667,60);
+    CHECK(lab_schedule(&tuned,LAB_SMOOTH,60,0,110000,0,9000,false)==1);
+    lab_slack(&tuned,133000,60);
+    CHECK(lab_schedule(&tuned,LAB_SMOOTH,60,0,110000,0,9000,false)==2);
+    CHECK(lab_schedule(&tuned,LAB_SMOOTH,60,0,110000,0,9000,true)==0);
+    tuned.no_pacing=true;
+    CHECK(lab_schedule(&tuned,LAB_SMOOTH,60,0,110000,0,9000,false)==0);
+    CHECK(lab_watchdog_ms(true,false)==2500 && lab_watchdog_ms(true,true)==750);
+    CHECK(lab_watchdog_ms(false,true)==2500);
+    for(int i=0;i<3;i++) CHECK(lab_next_rate(&tuned,20000,5000,20000,1,1,2,60,5,2)==(i==2?18000:20000));
+    for(int i=0;i<2;i++) CHECK(lab_next_rate(&tuned,20000,5000,20000,1,1,6,60,5,2)==(i==1?16000:20000));
     // Drain a burst instead of invalidating an intact reference chain.
     lab_policy_t burst={.catchup=true};
     for (int i=0;i<6;i++)

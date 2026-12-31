@@ -360,9 +360,7 @@ static void lab_result_clicked(lv_event_t *event) {
         app_configuration->lab.suite=0;
         app_configuration->lab.auto_test=true;
     } else if (choice==1 && mode>=0 && mode<LAB_MODE_COUNT) {
-        app_configuration->lab.engine=mode;
-        app_configuration->lab.recommended=false;
-        app_configuration->lab.profile=0;
+        lab_select_manual(&app_configuration->lab,mode);
         if (!settings_save(app_configuration)) {
             static const char *buttons[]={"OK",""};
             lv_obj_t *error=lv_msgbox_create_i18n(NULL,"Mode selected for this session",

@@ -7,6 +7,8 @@ pub struct Policy {
     jitter: u32,
     guard: bool,
     hold: u8,
+    tuning: u32,
+    drain: u8,
 }
 impl Policy {
     pub fn new(mode: u32, fps: u32) -> Self {
@@ -16,11 +18,25 @@ impl Policy {
             jitter: 0,
             guard: false,
             hold: 0,
+            tuning: 0,
+            drain: 0,
         }
     }
     pub fn set_guard(&mut self, enabled: bool) {
         self.guard = enabled && self.period == 1_000_000 / 60;
         self.hold = 0;
+    }
+    // Flags above bit zero are opt-in. A v2 caller passing 0 or 1
+    // retains the original queue and timing rules.
+    pub fn tune(&mut self, flags: u32) {
+        self.tuning = flags;
+        self.drain = 0;
+    }
+    pub fn resume(&mut self) {
+        if self.tuning & 8 != 0 {
+            self.jitter = 0;
+            self.drain = 2;
+        }
     }
     pub fn guarded(&self) -> bool {
         self.guard
@@ -57,6 +73,17 @@ impl Policy {
         }
     }
     pub fn delay(&mut self, interval: Option<u32>, wait: u32, depth: u32) -> u32 {
+        if self.tuning & 2 != 0 {
+            return 0;
+        }
+        if self.tuning & 8 != 0 {
+            if depth > 0 || wait >= 2500 {
+                self.drain = 3;
+            } else if self.drain > 0 {
+                self.drain -= 1;
+                return 0;
+            }
+        }
         let Some(interval) = interval else {
             return 0;
         };
@@ -69,12 +96,35 @@ impl Policy {
             8 => 4500,
             _ => 0,
         };
+        // Spend less of the latency budget when arrivals settle.
+        let budget = if self.tuning & 4 != 0 {
+            budget.min(250 + self.jitter / 2)
+        } else {
+            budget
+        };
         let budget = if self.guard { budget.min(1000) } else { budget };
         self.period
             .saturating_sub(interval)
             .min(budget)
             .saturating_sub(wait)
     }
+}
+#[test]
+fn burst_tuning_never_delays_a_refresh_or_a_backlog() {
+    let mut p = Policy::new(8, 60);
+    p.tune(2);
+    assert_eq!(p.delay(Some(8000), 0, 0), 0);
+    p.tune(4 | 8);
+    assert!((1..1000).contains(&p.delay(Some(8000), 0, 0)));
+    assert_eq!(p.delay(Some(8000), 0, 2), 0);
+    for _ in 0..3 {
+        assert_eq!(p.delay(Some(8000), 0, 0), 0);
+    }
+    assert!(p.delay(Some(8000), 0, 0) > 0);
+    p.resume();
+    assert_eq!(p.delay(Some(8000), 0, 0), 0);
+    assert_eq!(p.delay(Some(8000), 0, 0), 0);
+    assert_eq!(p.limit(), 8);
 }
 #[test]
 fn protect_60_without_changing_recovery() {

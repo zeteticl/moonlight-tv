@@ -12,6 +12,8 @@ typedef struct {
 
 typedef struct {
     bool enabled;
+    bool expedite;
+    atomic_uint expedited;
     bool have_sequence;
     uint16_t high;
     uint64_t last;
@@ -42,6 +44,17 @@ static inline void lab_repaired(lab_probe_t *p, uint64_t first, uint64_t now) {
     lab_max(&p->repair_span, lab_diff_us(now, first));
 }
 
+// One writer on the receive thread, one reader on the decoder worker.
+// Multiple repaired fragments in a burst coalesce into one short drain.
+static inline void lab_on_repair(lab_probe_t *p,uint64_t first,uint64_t now) {
+    if (p->enabled) lab_repaired(p,first,now);
+    if (p->expedite) atomic_store_explicit(&p->expedited,3,memory_order_relaxed);
+}
+static inline bool lab_drain_repair(lab_probe_t *p) {
+    if (!p->expedite || !atomic_load_explicit(&p->expedited,memory_order_relaxed)) return false;
+    atomic_fetch_sub_explicit(&p->expedited,1,memory_order_relaxed);
+    return true;
+}
 static inline lab_rx_window_t lab_take_rx(lab_probe_t *p) {
     return (lab_rx_window_t){atomic_exchange(&p->packets,0),atomic_exchange(&p->holes,0),
         atomic_exchange(&p->late,0),atomic_exchange(&p->silence,0),
@@ -54,4 +67,6 @@ static inline void lab_begin_rx(lab_probe_t *p, bool enabled) {
     p->last = 0;
     p->have_sequence = false;
     p->enabled = enabled;
+    p->expedite=false;
+    atomic_store_explicit(&p->expedited,0,memory_order_relaxed);
 }

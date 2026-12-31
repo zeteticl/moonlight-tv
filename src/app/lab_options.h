@@ -61,7 +61,17 @@ typedef struct lab_options_t {
     bool resume;
     bool bitrate;
     bool trace, catchup, idle_stream;
+    bool pacing, jitter_buffer, fast_keyframe, fec_drain, smart_rate, rust_drain, auto_engine;
+    bool quiet_cpu;
     bool bench;
     bool history;
     bool system;
 } lab_options_t;
+
+// An explicit Apply or Next mode must survive the following connection.
+static inline void lab_select_manual(lab_options_t *lab,int mode) {
+    lab->engine=mode;
+    lab->recommended=false;
+    lab->auto_engine=false;
+    lab->profile=0;
+}

@@ -129,7 +129,10 @@ int rust_start(session_t *s,int mask,CONNECTION_LISTENER_CALLBACKS *cb) {
     owner=s;
     listener=cb;
     atomic_store(&routing,true);
-    int result=ml_rs_start_v2(&launch,&sink,s->lab.guard_60);
+    // Keep bit zero compatible with the original v2 guard argument.
+    uint32_t flags=(s->lab.guard_60?1u:0u) | (!s->lab.pacing?2u:0u) |
+                   (s->lab.jitter_buffer?4u:0u) | (s->lab.rust_drain?8u:0u);
+    int result=ml_rs_start_v2(&launch,&sink,flags);
     volatile unsigned char *p=(volatile unsigned char *)&launch;
     for (size_t i=0;i<sizeof(launch);i++) p[i]=0;
     if (result) rust_stop();

@@ -47,12 +47,13 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
         vdec_log_pump();
         if (s->lab.watchdog) {
             uint32_t age = now - (uint32_t)SDL_AtomicGet(&s->last_video);
-            if (age < 2500 || age > INT32_MAX) asked = false;
+            unsigned threshold=lab_watchdog_ms(s->lab.fast_keyframe,SDL_AtomicGet(&s->video_started)!=0);
+            if (age < threshold || age > INT32_MAX) asked = false;
             else if (!asked) {
                 SDL_AtomicAdd(&s->watchdogs,1);
                 LiRequestIdrFrame();
                 asked = true;
-                commons_log_warn("Lab", "No accepted video for 2.5s. Requesting a keyframe.");
+                commons_log_warn("Lab", "Video stalled. Requesting a keyframe.");
             } else if (age >= 8000 && (s->lab.retry || s->lab.auto_test)) {
                 // Never replace a measured window or repeat automatic input.
                 if (lab_retry_warmup(s->lab.auto_test, s->lab.compare_1080,
@@ -213,6 +214,7 @@ int session_worker(session_t *session) {
 start_stream:
     SDL_AtomicSet(&session->watchdogs,0);
     SDL_AtomicSet(&session->sample_start,0);
+    SDL_AtomicSet(&session->video_started,0);
     SDL_AtomicSet(&session->sweep_sent,0);
     SDL_AtomicSet(&session->round_done,0);
     SDL_LockMutex(session->mutex);
@@ -285,7 +287,11 @@ start_stream:
     ml_lab_limit(session->lab.idr_limit);
     ml_lab_fixed(session->lab.rate_mode==2);
     (void)ml_lab_rtp_bytes();
-    lab_begin_rx(&ml_rx, session->lab.trace && session->lab.engine < LAB_RUST);
+    bool use_c=session->lab.engine < LAB_RUST;
+    lab_begin_rx(&ml_rx, use_c && (session->lab.trace ||
+                 (session->lab.adaptive_rate && session->lab.protect_local)));
+    ml_rx.expedite=use_c && session->lab.fec_drain && session->lab.pacing &&
+                   (session->lab.engine==LAB_ADAPT || session->lab.engine==LAB_SMOOTH);
 #endif
     // Keep the callback template immutable across A/B runs. Without DIRECT_SUBMIT
     // common-c uses its own bounded queue, decoder thread and shutdown protocol.

@@ -64,7 +64,7 @@ static lab_options_t *menu_current(void){return menu_trial?menu_trial:&config.la
 #define settings_pane_about_cls settings_pane_auto_test_cls
 '''
 s=re.sub(r'MAT_SYMBOL_[A-Z_]+','NULL',s)
-code+=s[:s.index('const lv_fragment_class_t settings_controller_cls =')]+s[s.index('static void render_overlay'):s.index('static bool on_event(lv_fragment_t *self, int code, void *userdata) {')]+s[s.index('static void select_entry('):]+r'''
+code+=s[:s.index('const lv_fragment_class_t settings_controller_cls =')]+s[s.index('typedef struct {\n    const char *title;'):s.index('static bool on_event(lv_fragment_t *self, int code, void *userdata) {')]+s[s.index('static void select_entry('):]+r'''
 static lv_obj_t *wrap(lv_fragment_t *f,lv_obj_t *parent) {
     settings_controller_t *c=(settings_controller_t*)f;
     lv_obj_t *view=lv_obj_create(parent);
@@ -94,6 +94,80 @@ static void ready(lv_event_t *e){opens++;}
     c->app=&app;
     lv_fragment_manager_add(mgr,&c->base,&scr);
     CHECK(c->pages.active && lv_group_get_obj_count(c->detail_group)>0);
+    CHECK(lv_obj_get_child_cnt(c->nav)==7);
+    lv_obj_t *stream=lv_obj_get_child(c->nav,0);
+    lv_obj_update_layout(c->nav);
+    int y=lv_obj_get_y(stream),h=lv_obj_get_height(stream);
+    for (int anim=0;anim<=1;anim++) {
+        config.lab.no_scroll_anim=anim;
+        lv_obj_set_height(c->nav,h*3+lv_obj_get_style_pad_top(c->nav,0)+lv_obj_get_style_pad_bottom(c->nav,0));
+        lv_obj_update_layout(c->nav);
+        lv_group_send_data(c->nav_group,LV_KEY_DOWN);
+        lv_obj_update_layout(c->nav);
+        CHECK(c->pages.active->cls==&settings_pane_host_cls);
+        CHECK(lv_obj_get_scroll_y(c->nav)==0 && lv_obj_get_y(stream)==y);
+        for (int j=2;j<7;j++) {
+            lv_group_send_data(c->nav_group,LV_KEY_DOWN);
+            lv_obj_t *row=lv_group_get_focused(c->nav_group);
+            lv_area_t a,b;
+            lv_obj_get_coords(row,&a);
+            lv_obj_get_content_coords(c->nav,&b);
+            CHECK(a.y2<=b.y2 && a.y1>=b.y1);
+        }
+        int bottom=lv_obj_get_scroll_y(c->nav);
+        CHECK(bottom>0);
+        lv_group_send_data(c->nav_group,LV_KEY_UP);
+        CHECK(lv_obj_get_scroll_y(c->nav)==bottom);
+        lv_group_focus_obj(stream);
+        CHECK(lv_obj_get_scroll_y(c->nav)==0);
+    }
+    lv_obj_set_height(c->nav,LV_PCT(92));
+    lv_group_send_data(c->nav_group,LV_KEY_RIGHT);
+    CHECK(app.ui.input.group==c->section_group);
+    lv_group_send_data(c->section_group,LV_KEY_RIGHT);
+    CHECK(c->pages.active->cls==&settings_pane_video_cls);
+    lv_event_send(lv_obj_get_child(c->sections,2),LV_EVENT_CLICKED,NULL);
+    CHECK(c->pages.active->cls==&settings_pane_audio_cls);
+    lv_group_send_data(c->section_group,LV_KEY_DOWN);
+    CHECK(app.ui.input.group==c->detail_group);
+    detail_defocus(c,NULL);
+    settings_show_section(c,0);
+    printf("PASS edge-only sidebar + grouped Settings touch and remote\n");
+    for (int round=0;round<2;round++) {
+        for (int row=0;row<7;row++) {
+            lv_obj_t *item=lv_obj_get_child(c->nav,row);
+            lv_group_focus_obj(item);
+            const category_t *cat=categories+row;
+            CHECK(c->selected_entry==item);
+            CHECK(c->pages.active->cls==entries[cat->pages[0]].cls);
+            if (!cat->labels[0]) {
+                CHECK(lv_obj_has_flag(c->sections,LV_OBJ_FLAG_HIDDEN));
+                continue;
+            }
+            lv_group_send_data(c->nav_group,LV_KEY_RIGHT);
+            for (int k=0;k<4 && cat->labels[k];k++) {
+                lv_obj_t *btn=lv_obj_get_child(c->sections,k);
+                if (round) lv_event_send(btn,LV_EVENT_CLICKED,NULL);
+                else if (k) lv_group_send_data(c->section_group,LV_KEY_RIGHT);
+                lv_obj_update_layout(c->sections);
+                CHECK(c->section==k && c->pages.active->cls==entries[cat->pages[k]].cls);
+                CHECK(lv_group_get_focused(c->section_group)==btn);
+                CHECK(!lv_obj_has_flag(btn,LV_OBJ_FLAG_HIDDEN) && lv_obj_has_state(btn,LV_STATE_CHECKED));
+                CHECK(lv_obj_get_x(btn)+lv_obj_get_width(btn)<=lv_obj_get_width(c->sections));
+                CHECK(!strcmp(lv_label_get_text(lv_obj_get_child(btn,0)),cat->labels[k]));
+            }
+            lv_event_send(lv_group_get_focused(c->section_group),LV_EVENT_CANCEL,c);
+            CHECK(app.ui.input.group==c->nav_group);
+        }
+    }
+    lv_group_focus_obj(stream);
+    puts("PASS 7 categories and all 15 pages, touch, keys and Back");
+    if (argc>2 && !strcmp(argv[2],"sections")) {
+        lv_fragment_manager_del(mgr);
+        lv_tick_inc(1200);
+        lv_timer_handler();
+        return 0;
+    }
     lv_obj_t *first=c->pages.active->obj;
     lv_obj_t *dd=NULL;
     for(unsigned i=0;i<lv_obj_get_child_cnt(first);i++){
@@ -114,15 +188,16 @@ static void ready(lv_event_t *e){opens++;}
     lv_group_send_data(c->detail_group,LV_KEY_DOWN);
     CHECK(opens==1 && lv_group_get_focused(c->detail_group)!=dd);
     printf("PASS closed dropdown and touch-close to keypad\n");
+    menu_pages_trim(&c->pages,0);
     for (int cap=0;cap<4;cap++) {
         config.lab.page_cache=cap;
         for(int i=0;i<28;i++){
-            lv_group_focus_obj(lv_obj_get_child(c->nav,i%14));
+            lv_group_focus_obj(lv_obj_get_child(c->nav,i%7));
             CHECK(c->pages.active->obj && c->pages.count<=menu_cache_limit(cap));
             CHECK(lv_obj_get_child_cnt(c->detail)==1+c->pages.count);
         }
     }
-    lv_group_focus_obj(lv_obj_get_child(c->nav,6));
+    lv_group_focus_obj(lv_obj_get_child(c->nav,5));
     CHECK(c->pages.active->cls==&settings_pane_performance_cls);
     performance_pane_t *perf=(performance_pane_t *)c->pages.active;
     lv_obj_t *profile=lv_obj_get_child(perf->base.obj,1);
@@ -141,7 +216,7 @@ static void ready(lv_event_t *e){opens++;}
     lv_group_send_data(c->nav_group,LV_KEY_RIGHT);
     CHECK(!c->pending_pane && c->pages.active->cls==&settings_pane_input_cls);
     c->trial_key=false;
-    lv_group_focus_obj(lv_obj_get_child(c->nav,6));
+    lv_group_focus_obj(lv_obj_get_child(c->nav,5));
     config.lab.ui_overlay=config.lab.ui_diagnostics=true;
     lab_options_t saved=config.lab;
     printf("PASS cache + profile controls\n");
@@ -183,4 +258,4 @@ static void ready(lv_event_t *e){opens++;}
     return 0;
 }
 '''
-out.write_text(code,encoding='utf-8')
+out.write_text(code.replace('CHECK(argc==2);','CHECK(argc==2 || argc==3);'),encoding='utf-8')

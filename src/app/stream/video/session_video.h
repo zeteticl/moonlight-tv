@@ -5,7 +5,9 @@
 void vdec_log_pump(void);
 void lab_log_report(char *buf, size_t size);
 #include "lab_options.h"
-void lab_test_start(lab_options_t *l);
+void lab_test_start(lab_options_t *l,uint32_t host,int game);
+int lab_auto_engine(uint32_t host,int game,int width,int height,int fps,int kbps,
+                    int budget,int audio,bool rust,int *matched_audio);
 void lab_test_mark(int mode,int status,int error);
 void lab_test_finish(int mode,int error,bool stopped);
 bool lab_test_ready(void);

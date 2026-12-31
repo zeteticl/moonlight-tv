@@ -157,7 +157,7 @@ void app_run_loop(app_t *app) {
     opts=menu_current(); // A timer may have ended the trial.
     uint32_t now = SDL_GetTicks();
     if (!app->session) last_stream_input = now;
-    SDL_Delay(app->session ? stream_wait_ms(opts->idle_stream, now-last_stream_input, now-start)
+    SDL_Delay(app->session ? stream_poll_ms(opts->idle_stream,opts->quiet_cpu,now-last_stream_input,now-start)
                            : menu_wait_ms(opts->menu_mode, !opts->dynamic_poll, age, now-start));
 }
 

@@ -20,6 +20,11 @@ static inline unsigned stream_wait_ms(bool idle_stream, uint32_t since_input, ui
     return 3 - elapsed;
 }
 
+static inline unsigned stream_poll_ms(bool idle,bool quiet,uint32_t inactive,uint32_t elapsed) {
+    if (idle && quiet && inactive>=2000 && elapsed<5) return 6-elapsed;
+    return stream_wait_ms(idle,inactive,elapsed);
+}
+
 // LVGL repeats held direction keys every 100 ms. Show the first selection
 // immediately and settle the details once the user stops traversing the list.
 enum { MENU_SETTLE_MS = 125 };

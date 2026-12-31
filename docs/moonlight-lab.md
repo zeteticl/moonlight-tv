@@ -4,23 +4,53 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.5.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.5.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.6.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.6.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
 
+## Dual Core 3.6.0 — Grouped Settings and playback tuning
+
+On the TV, the left list has seven categories. Down from Stream moves the highlight to Host Settings and leaves Stream at the top. The list scrolls only far enough to expose a row that would otherwise be clipped. Press Right or OK to enter a category. Move between its headings with Left and Right, then press Down or OK to use the controls. Tap a heading to open it directly. The narrow icon-only layout still lists individual pages.
+
+| Category | Pages |
+| --- | --- |
+| Stream | Quality, Video, Audio |
+| Host Settings | PC options |
+| Controls | Input, Touch |
+| Moonlight Lab | Quick, Engines, Recovery, Tuning |
+| Tests & Logs | Auto Test, Live Metrics |
+| Interface | Performance, Layout |
+| About | Version and credits |
+
+Open **Moonlight Lab → Tuning** to adjust the following switches. Changes apply to the next connection. To compare one change, keep the same PC, game scene, codec, target FPS and bitrate.
+
+| Switch | Default | Effect and limits |
+| --- | --- | --- |
+| Auto Engine | Off | After a successful Auto Test with at least two comparable results, use the best tested mode for the same PC and game until exit or a new test. Resolution, target FPS, target bitrate and bitrate budget must match. Auto audio follows the test. A different explicit audio setting, an unsupported Rust host or an invalid comparison leaves the regular choice in place. This does not force a codec. |
+| Frame pacing | On | Allows short waits for early frames on the decoder worker in C Adaptive, C Smooth, Rust Adaptive and Rust Recovery. Turning it off keeps dependency recovery active. The 60 FPS guard still limits waits to 1 ms when enabled at 60 FPS. |
+| Adaptive jitter buffer | On | Adjusts the optional wait within the existing queue. The smoothed timing error weights the prior estimate by 7/8 and the new absolute interval error by 1/8, with each error capped at 32 ms. No extra queue is allocated. |
+| Catch up after FEC repair | On | When Common C reconstructs missing data, skip up to three pacing waits in Adaptive or Smooth. FEC itself stays enabled. This works with logging off. |
+| Rust queue catch-up | On | Avoid waiting on the first three jobs after backlog, and on a keyframe and its successor. Standard and Low Delay have no intentional wait. |
+| Fast recovery | Off | With the watchdog enabled, request a keyframe on the first check after 750 ms of stalled playback. Initial startup keeps the 2.5 s threshold. Checks normally run every 250 ms. |
+| Smart bitrate | On | Requires Adaptive bitrate under Recovery. Wait for three poor samples before reducing the requested rate by 10%. With at least 10% missing frames, the regular two-sample rule and priority-based reduction apply. The host must support live rate changes. |
+| Extra CPU savings | Off | With Reduce idle polling on, target a 6 ms input poll period after two idle seconds. Input returns polling to the fast path. The first input may take longer to register. |
+
+For a manual mode comparison, turn off Auto Engine and Use recommended connection, then set the engine profile to Manual. Auto Test always runs its own mode plan. Choosing Apply video mode or Next mode disables Auto Engine so the explicit selection takes effect.
+
+
 ## Dual Core 3.5.0 — Frame timing
 
-Open **Settings → Live Metrics → Log frame gaps**, then reconnect. After you disconnect, **Last logged connection** shows the longest interval between successful player submissions and how many were above 33.33, 50 and 100 ms. A 112 ms gap counts once in each column. The interval includes time waiting for the next frame. The panel may still delay or discard a frame. Logging starts off, stays on this TV and shares the existing 1 MiB limit with other logs. Leaving this switch off still gives the longest gap and the count above 50 ms in Auto Test results.
+Open **Settings → Tests & Logs → Live Metrics → Log frame gaps**, then reconnect. After you disconnect, **Last logged connection** shows the longest interval between successful player submissions and how many were above 33.33, 50 and 100 ms. A 112 ms gap counts once in each column. The interval includes time waiting for the next frame. The panel may still delay or discard a frame. Logging starts off, stays on this TV and shares the existing 1 MiB limit with other logs. Leaving this switch off still gives the longest gap and the count above 50 ms in Auto Test results.
 
-**Settings → Rate & Recovery** has two independent controls. Both start enabled.
+**Settings → Moonlight Lab → Tuning** also includes these two controls. Both start enabled.
 
 * **Catch up after a burst** skips optional smoothing until spacing returns to at least three quarters of a frame period. In Common C Adaptive, Low delay and Smooth, a falling queue depth together with a shorter queue wait resets the backlog counter. Sustained backlogs still request a fresh keyframe. Direct and Rust keep their existing delivery paths.
 * **Reduce idle polling** targets a 3 ms main-loop interval after 500 ms without controller, keyboard, mouse or touch input. The first input may take up to about 2 ms longer to notice. Switch this off to keep the 1 ms delay. The video and audio workers use separate threads. Hidden performance panels skip audio timing work unless logging or Auto Test needs it.
 
-Choose **Auto Test → Next test → Selected mode - 10 min** for a shorter endurance check. Turn on **Run once on the next stream** and use the same scene for both versions. Auto Test excludes the warm-up and compares early and late portions of the run. Over 100 ms between accepted frames now counts towards the stall score even when the arrival percentile stays low. Temperature and CPU frequency still require **Moonlight Lab → App CPU and memory** and readable hardware sensors. An unavailable reading cannot establish overheating.
+Choose **Tests & Logs → Auto Test → Next test → Selected mode - 10 min** for a shorter endurance check. Turn on **Run once on the next stream** and use the same scene for both versions. Auto Test excludes the warm-up and compares early and late portions of the run. Over 100 ms between accepted frames now counts towards the stall score even when the arrival percentile stays low. Temperature and CPU frequency still require **Moonlight Lab → Quick → App CPU and memory** and readable hardware sensors. An unavailable reading cannot establish overheating.
 
 ### Repeatable motion on Windows
 
@@ -43,22 +73,22 @@ Run `python tools/benchmark/timing.py lab-stream.log` on an exported log. Add `-
 
 ## Dual Core 3.4.0 — Stream presets
 
-Open **Settings → Stream → Preset**. Tap a choice or move left or right and press OK. Close Settings to save and reconnect to apply. The names and video targets follow Hotaru. Moonlight handles frame pacing separately.
+Open **Settings → Stream → Quality → Preset**. Tap a choice or move left or right and press OK. Close Settings to save and reconnect to apply. The names and video targets follow Hotaru. Moonlight handles frame pacing separately.
 
 | Preset | Quality | Codec | Bitrate target |
 | --- | --- | --- | --- |
 | 720p60 | 1280 × 720 at 60 FPS | H.264 | 10 Mbps |
 | Balanced | 1920 × 1080 at 60 FPS | H.265 preferred | 10 Mbps |
 | High quality | 1920 × 1080 at 60 FPS | H.265 preferred | 20 Mbps |
-| Custom | Saved resolution and FPS | Saved Video Settings | Saved bitrate |
+| Custom | Saved resolution and FPS | Saved Stream settings | Saved bitrate |
 
 New installs and upgrades without a saved preset start with **High quality**. If fast turns stutter, try **Balanced**. The three fixed presets use SDR and allow H.264 fallback. The decoder and an enabled adaptive bitrate cap can lower the requested values. Scene complexity and the recovery budget affect measured Mbps. **Custom** restores the saved picture settings. Auto Test can request its own 1080p60 comparison without changing them.
 
-**Settings → Stream Engines → Use recommended connection** starts on. Normal play uses Common C Low delay, 60 FPS guard and the Matched bitrate budget. This is a fixed starting point based on a StanbyME test. It does not measure a new network on startup. Turning it off restores your saved mode, guard, budget and engine profile. Auto Test uses its own mode plan and saved controls. Applying a result or cycling Next mode switches off the recommendation so the chosen mode takes effect.
+**Settings → Moonlight Lab → Engines → Use recommended connection** starts on. Normal play uses Common C Low delay, 60 FPS guard and the Matched bitrate budget. This is a fixed starting point based on a StanbyME test. It does not measure a new network on startup. Turning it off restores your saved mode, guard, budget and engine profile. Auto Test uses its own mode plan and saved controls. Applying a result or cycling Next mode switches off the recommendation so the chosen mode takes effect.
 
 ## Dual Core 3.3.0 — Compare 1080p60 on a paired PC
 
-In **Auto Test**, enable **Run once on the next stream**, **Use 1080p60 for Auto Test** and **Include four Rust modes**. Start a repeating scene on Sunshine. The comparison requests 1920 × 1080 at 60 FPS with a 20 Mbps target, SDR, and HEVC or H.264. Hardware limits still apply. The host may encode fewer bits for a static picture. This option starts off and affects Auto Test sessions only. Applying a winning mode leaves your regular resolution, frame rate and bitrate unchanged.
+In **Tests & Logs → Auto Test**, enable **Run once on the next stream**, **Use 1080p60 for Auto Test** and **Include four Rust modes**. Start a repeating scene on Sunshine. The comparison requests 1920 × 1080 at 60 FPS with a 20 Mbps target, SDR, and HEVC or H.264. Hardware limits still apply. The host may encode fewer bits for a static picture. This option starts off and affects Auto Test sessions only. Applying a winning mode leaves your regular resolution, frame rate and bitrate unchanged.
 
 The result screen counts frames accepted by the player. A 60 Hz display alone cannot confirm how many distinct frames reached the panel. At 60 FPS, check the lowest sample, how many samples were below 57 FPS, and how many frames took longer than one frame period (16.67 ms) to submit. Each sample lasts about a second. For equal scores the app prefers fewer slow samples as a proportion of all samples, then a smaller share of late submissions, then lower mean submission time. Use the longer retest if the leading modes differ by a point or less.
 
@@ -68,7 +98,7 @@ Rust now counts RTP sequence numbers after size and decryption checks and before
 
 ## Dual Core 3.2.0 — 60 FPS guard
 
-**Settings → Stream Engines → 60 FPS guard** starts enabled. It takes effect on the next connection at 60 FPS. It leaves the chosen resolution, bitrate, codec, core and host settings alone. To compare, play the same scene twice at the same settings and switch only the guard.
+**Settings → Moonlight Lab → Engines → 60 FPS guard** starts enabled. It takes effect on the next connection at 60 FPS. It leaves the chosen resolution, bitrate, codec, core and host settings alone. To compare, play the same scene twice at the same settings and switch only the guard.
 
 * Both engines pass a validated single contiguous video unit straight to the synchronous SS4S feed. Split units still use a checked reassembly buffer. At up to 1920 × 1080 this buffer starts at 128 KiB instead of 2 MiB and grows on demand up to 32 MiB.
 * Optional pacing waits are capped at 1 ms. A queue wait of at least 1 ms suppresses the extra delay. After a handoff lasting at least 8 ms, the next eight handoffs run without a pacing delay. Existing keyframe recovery and dependency rules stay active. This guard never drops alternate frames.
@@ -78,7 +108,7 @@ Rust now counts RTP sequence numbers after size and decryption checks and before
 
 ## Performance & Diagnostics
 
-For manual engine selection, turn off **Use recommended connection** in **Stream Engines**. Choose **Settings → Menus & Profiles → Engine profile → Manual**, then **Stream Engines → Streaming core and video mode**. Close Settings to save. Reconnect to apply. Existing Common C selections retain their IDs. The Action, Balanced, Cinema and Auto engine profiles select Common C modes.
+For manual engine selection, turn off **Use recommended connection** in **Moonlight Lab → Engines**. Choose **Settings → Interface → Layout → Engine profile → Manual**, then **Moonlight Lab → Engines → Streaming core and video mode**. Close Settings to save. Reconnect to apply. Existing Common C selections retain their IDs. The Action, Balanced, Cinema and Auto engine profiles select Common C modes.
 
 The in-place Dual Core build includes five Common C modes (Direct, Queued, Adaptive, Low delay and Smooth) and four experimental Rust modes. For a Sunshine-compatible host, try Rust Standard first. If the connection fails, select **C - Direct** and reconnect. Use Common C for NVIDIA GameStream. Rust uses the same paired PC and does not need another account. Do not unpair to change engines.
 
@@ -93,7 +123,7 @@ Queue limits are capacity, not a target delay. An overflowing video queue invali
 
 ### Comparing modes
 
-- **Settings → Auto Test → Run offline network test** passes 120 simulated frames per case through the Rust packetizer and receiver. Cases cover clean delivery, 1%, 3% and 5% packet removal, 5 and 20 ms jitter, reordering, and gaps of 3 or 18 frames. The receiver can rebuild missing data using forward error correction. This test uses no game, real network or TV decoder.
+- **Settings → Tests & Logs → Auto Test → Run offline network test** passes 120 simulated frames per case through the Rust packetizer and receiver. Cases cover clean delivery, 1%, 3% and 5% packet removal, 5 and 20 ms jitter, reordering, and gaps of 3 or 18 frames. The receiver can rebuild missing data using forward error correction. This test uses no game, real network or TV decoder.
 - For a live test, enable **Run once on the next stream** and **Include four Rust modes**. Start a game on a paired PC. The client reconnects to the same game between modes, skips three warm-up samples per run and keeps the starting bitrate fixed. Disabling Rust or using NVIDIA GameStream selects five C modes. WebRTC still requires a relay and is skipped.
 - Leave both stick options off unless the game is in a safe offline scene. The optional sweeps send real controller input. Opening the menu, using the controller or losing focus cancels movement. View-only blocks it. Disconnect stops testing and leaves the game running on the host.
 - Review the results before applying a mode. The score combines smoothness, delay, stability, recovery and app load as described below. It excludes panel delay and perceived sharpness. A recommendation needs comparable complete runs. It does not switch the active engine without your choice.
@@ -128,11 +158,11 @@ P95 and P99 average the per-sample percentiles of frame arrival intervals, cappe
 
 On an ordinary launch the left sidebar stays expanded, including when a computer was previously selected. Use Right or select the PC to move into its app list. Back returns to the sidebar. Explicit game shortcuts can still start the game.
 
-The Lab page has two fixed columns. Move between them with Left and Right, use Up and Down to select an item, then press OK. Left from the first column returns to the sidebar. A tap changes the selected option. Touch dragging scrolls longer settings pages.
+The Quick page under Moonlight Lab has two fixed columns. Move between them with Left and Right, use Up and Down to select an item, then press OK. Left from the first column returns to the sidebar. A tap changes the selected option. Touch dragging scrolls longer settings pages.
 
 The webOS input path accepts a single finger in menus. During a stream, a host advertising native touch receives up to ten separate contacts. Other hosts get one absolute mouse pointer with press, drag and release. View-only mode prevents forwarding touches. An open overlay handles input locally. Opening it also cancels held remote contacts.
 
-Focus a tile on **Moonlight Lab** to see average, P95 and maximum menu latency over up to 32 recent observations. Measurements run from the first pending direction press or finger down to return from the next SDL present call. Further events can share that frame. This excludes panel scan-out, network and game latency. Samples stay in RAM without touch coordinates or button codes.
+Focus a tile on **Moonlight Lab → Quick** to see average, P95 and maximum menu latency over up to 32 recent observations. Measurements run from the first pending direction press or finger down to return from the next SDL present call. Further events can share that frame. This excludes panel scan-out, network and game latency. Samples stay in RAM without touch coordinates or button codes.
 
 ## Settings → Moonlight Lab
 
@@ -155,8 +185,8 @@ The following switches default to off. The eight switches under Moonlight Lab re
 
 | Page | Option | Behavior |
 | --- | --- | --- |
-| Video Settings | Queue video on a separate thread | Each new connection uses either the direct receive callback or the bounded queue and decoder thread in moonlight-common-c. The SS4S decoder is unchanged. Queuing can increase latency or trigger recovery if the queue fills. |
-| Video Settings | Show performance stats at stream start | Pin the panel when the stream opens. The pin can hide it for the current session. |
+| Stream → Video | Queue video on a separate thread | Each new connection uses either the direct receive callback or the bounded queue and decoder thread in moonlight-common-c. The SS4S decoder is unchanged. Queuing can increase latency or trigger recovery if the queue fills. |
+| Stream → Video | Show performance stats at stream start | Pin the panel when the stream opens. The pin can hide it for the current session. |
 | Host Settings | Keep trying to connect after Wake-on-LAN | Press Wake to start. After the initial probe, check at three-second intervals for up to two more minutes. One request can be outstanding. Cancel stops future checks. No extra wake packet is sent. |
 
 Video history includes `queued` (0 for direct, 1 for queued) and `max_wait_us`, the longest interval in microseconds between common-c enqueue and callback start in that window. The measurement includes scheduling delays and excludes time spent in the current copy and feed. This is separate from decoder latency and display latency. Compare these fields, frame gaps, bitrate, RTT and decoder pauses with only the queue option changed.
@@ -165,9 +195,9 @@ The connection warning now passes through per-session state. Only the UI thread 
 
 ## Investigate a quality change
 
-1. Under **Settings → Moonlight Lab**, enable **Stream logging**, **Bitrate history** and **App CPU and memory**. Use the same resolution, target bitrate, codec, game scene and camera movement in each run. Keep the host and network settings fixed.
+1. Under **Settings → Moonlight Lab → Quick**, enable **Stream logging**, **Bitrate history** and **App CPU and memory**. Use the same resolution, target bitrate, codec, game scene and camera movement in each run. Keep the host and network settings fixed.
 2. Note the time of any visible breakup. Repeat the same camera movement each minute. Static scenes can use fewer bits without losing quality.
-3. End the stream and open **Settings → Live Metrics → Last logged connection**. The in-memory summary covers the latest logged connection until you exit the app. If your developer account can read the private log, copy only `conf-lab/lab-stream.log` from Lab or `conf/lab-stream.log` from Main before starting the next logged stream. Do not share the entire configuration directory.
+3. End the stream and open **Settings → Tests & Logs → Live Metrics → Last logged connection**. The in-memory summary covers the latest logged connection until you exit the app. If your developer account can read the private log, copy only `conf-lab/lab-stream.log` from Lab or `conf/lab-stream.log` from Main before starting the next logged stream. Do not share the entire configuration directory.
 4. Change one option at a time. Try the keyframe limit first if the picture freezes after gaps, or the decoder refresh setting if the problem follows a resolution or HDR transition.
 
 Logging is local and opt-in. The log contains numeric diagnostics with relative timestamps. It excludes video, audio, device addresses, names and credentials. Turning logging off leaves the existing file alone. A new session starts a fresh file on the first complete sample. Automatic retries and Auto Test rounds in that session append to the same file. At the 1 MiB limit the worker copies roughly the newest half to a private temporary file, then replaces the log. This takes about 512 KiB of temporary space. Long stalls delay the next sample. The final incomplete window is omitted.
@@ -175,7 +205,7 @@ Logging is local and opt-in. The log contains numeric diagnostics with relative 
 The video thread queues up to 16 samples. The session worker flushes on the first sample, every five buffered samples, on bitrate alerts, gaps or decoder pauses recorded by Bitrate history, and at normal shutdown. A crash can lose unflushed samples. Queue overflow skips log samples without waiting. A failed write stops logging for that connection and the summary warns that the log is incomplete.
 
 - `ML_SAMPLE_V1` groups the following records by connection number, mode (0 Direct, 1 Queued, 2 Adaptive, 3 Low delay, 4 Smooth, 5 Rust Standard, 6 Rust Low Delay, 7 Rust Adaptive, 8 Rust Recovery), sequence and elapsed milliseconds. Elapsed time restarts per connection. The cumulative `skipped` counter counts missing log samples. `ML_END_V1` records totals for the connection including samples since rotated out.
-- `ML_RUST_V1` requires **Stream Engines → Log Rust queue and recovery details** and either **Stream logging** or **Bitrate history**. `assembly_max_us` is the longest time from first packet to completed frame in the sampling window. The other fields are cumulative per connection. Compare successive samples to find increases in full queues, video skips, audio queue overflows, keyframe requests, video packets, sequence gaps, late or repeated packets, and repaired data shards. A late packet can fill a previous sequence gap. Sequence gaps alone do not establish permanent loss.
+- `ML_RUST_V1` requires **Moonlight Lab → Engines → Log Rust queue and recovery details** and either **Stream logging** or **Bitrate history**. `assembly_max_us` is the longest time from first packet to completed frame in the sampling window. The other fields are cumulative per connection. Compare successive samples to find increases in full queues, video skips, audio queue overflows, keyframe requests, video packets, sequence gaps, late or repeated packets, and repaired data shards. A late packet can fill a previous sequence gap. Sequence gaps alone do not establish permanent loss.
 - `ML_RUST_V2` uses interval counts, including separate loss, decoder, queue and watchdog keyframe requests. When several reasons merge into one packet the first in that order gets credit. The upstream queue capacity is 2, 1, 3 or 4 events in Standard, Low Delay, Adaptive or Recovery. Its peak includes a pending send. The decoder job queue is separate. In Recovery an oldest frame age of 55 ms with at least two pending frames can trigger early recovery while synchronised.
 - `ML_MEDIA_V1` includes the format masks used for negotiation, the selected format, RTP video bytes processed and compressed video bytes handed to the player. Their difference can include headers, FEC, discarded frames and sampling boundaries. It is not a complete network overhead measurement. It also includes cumulative IDR counts. A negative key acceptance time means there was no matched request and accepted keyframe in this interval. Common C tracks its instrumented loss retry site and reports no upstream Rust assembly age.
 - `ML_DIAG_V1` reports the pressure classification, recovery time, audio queue peak, audio callback P95 in 500 microsecond bins capped at 16 ms, maximum callback duration and trim count. When audio_valid is 1, av_submit_delta_ms estimates submitted audio duration minus submitted video frame count divided by target FPS for that sample. This estimates delivery imbalance only. It cannot measure audiovisual sync on the display. No audio or video content is stored.
@@ -228,13 +258,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.5.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.6.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.5.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.6.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

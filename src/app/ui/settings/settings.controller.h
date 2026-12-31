@@ -28,7 +28,9 @@ typedef struct {
     lv_group_t *nav_group;
 
     lv_obj_t *detail;
-    lv_group_t *detail_group;
+    lv_group_t *detail_group, *section_group;
+    lv_obj_t *sections;
+    int section;
 
     lv_obj_t *tabview;
     lv_group_t **tab_groups;
@@ -61,6 +63,7 @@ extern const lv_fragment_class_t settings_controller_cls;
 extern const lv_fragment_class_t settings_pane_auto_test_cls;
 extern const lv_fragment_class_t settings_pane_engines_cls;
 extern const lv_fragment_class_t settings_pane_recover_cls;
+extern const lv_fragment_class_t settings_pane_tuning_cls;
 extern const lv_fragment_class_t settings_pane_monitor_cls;
 extern const lv_fragment_class_t settings_pane_touch_cls;
 extern const lv_fragment_class_t settings_pane_layout_cls;
@@ -73,5 +76,6 @@ extern const lv_fragment_class_t settings_pane_input_cls;
 extern const lv_fragment_class_t settings_pane_audio_cls;
 extern const lv_fragment_class_t settings_pane_video_cls;
 extern const lv_fragment_class_t settings_pane_about_cls;
+void settings_show_section(settings_controller_t *c, int at);
 void menu_benchmark_start(settings_controller_t *c, int test);
 void menu_benchmark_destroy(settings_controller_t *c);

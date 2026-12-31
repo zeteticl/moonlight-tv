@@ -141,6 +141,14 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->lab.trace = false;
     config->lab.idle_stream = true;
     config->lab.catchup = true;
+    config->lab.quiet_cpu = false;
+    config->lab.auto_engine = false;
+    config->lab.rust_drain = true;
+    config->lab.smart_rate = true;
+    config->lab.fec_drain = true;
+    config->lab.fast_keyframe = false;
+    config->lab.jitter_buffer = true;
+    config->lab.pacing = true;
     config->lab.system = false;
     config->lab.history = false;
     config->lab.bench = false;
@@ -281,6 +289,14 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "lab_idle_stream", config->lab.idle_stream);
     ini_write_bool(fp, "lab_trace", config->lab.trace);
     ini_write_bool(fp, "lab_catchup", config->lab.catchup);
+    ini_write_bool(fp, "lab_quiet_cpu", config->lab.quiet_cpu);
+    ini_write_bool(fp, "lab_auto_engine", config->lab.auto_engine);
+    ini_write_bool(fp, "lab_rust_drain", config->lab.rust_drain);
+    ini_write_bool(fp, "lab_smart_rate", config->lab.smart_rate);
+    ini_write_bool(fp, "lab_fec_drain", config->lab.fec_drain);
+    ini_write_bool(fp, "lab_fast_keyframe", config->lab.fast_keyframe);
+    ini_write_bool(fp, "lab_jitter_buffer", config->lab.jitter_buffer);
+    ini_write_bool(fp, "lab_pacing", config->lab.pacing);
     ini_write_bool(fp, "lab_system", config->lab.system);
     ini_write_bool(fp, "lab_history", config->lab.history);
     ini_write_bool(fp, "lab_bench", config->lab.bench);
@@ -643,6 +659,22 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         config->lab.trace = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_catchup")) {
         config->lab.catchup = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_quiet_cpu")) {
+        config->lab.quiet_cpu = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_auto_engine")) {
+        config->lab.auto_engine = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_rust_drain")) {
+        config->lab.rust_drain = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_smart_rate")) {
+        config->lab.smart_rate = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_fec_drain")) {
+        config->lab.fec_drain = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_fast_keyframe")) {
+        config->lab.fast_keyframe = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_jitter_buffer")) {
+        config->lab.jitter_buffer = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_pacing")) {
+        config->lab.pacing = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_system")) {
         config->lab.system = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("syskey_capture")) {

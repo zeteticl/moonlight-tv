@@ -32,6 +32,7 @@ static const settings_entry_t entries[] = {
         {MAT_SYMBOL_TUNE,            translatable("Live Metrics"), &settings_pane_monitor_cls},
         {MAT_SYMBOL_TUNE,            translatable("Touch Screen"), &settings_pane_touch_cls},
         {MAT_SYMBOL_TUNE,            translatable("Menus & Profiles"), &settings_pane_layout_cls},
+        {MAT_SYMBOL_TUNE,            translatable("Tuning"),         &settings_pane_tuning_cls},
         {MAT_SYMBOL_INFO,            translatable("About"),          &settings_pane_about_cls},
 };
 static const int entries_len = sizeof(entries) / sizeof(settings_entry_t);
@@ -132,6 +133,131 @@ static void settings_controller_ctor(lv_fragment_t *self, void *args) {
 #endif
 }
 
+typedef struct {
+    const char *title;
+    int pages[4];
+    const char *labels[4];
+} category_t;
+
+// The compact icon view still uses the individual entries.
+static const category_t categories[] = {
+    {"Stream",        {0,4,3},   {"Quality","Video","Audio"}},
+    {"Host Settings", {1},       {NULL}},
+    {"Controls",      {2,11},    {"Input","Touch"}},
+    {"Moonlight Lab", {5,7,9,13},{"Quick","Engines","Recovery","Tuning"}},
+    {"Tests & Logs",  {8,10},    {"Auto Test","Live Metrics"}},
+    {"Interface",     {6,12},    {"Performance","Layout"}},
+    {"About",         {14},      {NULL}},
+};
+
+static void focus_body(settings_controller_t *c) {
+    lv_obj_t *first=lv_group_get_focused(c->detail_group);
+    if (!first) return;
+    app_input_set_group(&c->app->ui.input,c->detail_group);
+    lv_group_focus_obj(first);
+    lv_obj_add_state(first,LV_STATE_FOCUS_KEY);
+}
+
+static void focus_section(settings_controller_t *c) {
+    app_input_set_group(&c->app->ui.input,c->section_group);
+    lv_obj_t *button=lv_obj_get_child(c->sections,c->section);
+    lv_group_focus_obj(button);
+    lv_obj_add_state(button,LV_STATE_FOCUS_KEY);
+}
+
+void settings_show_section(settings_controller_t *c,int at) {
+    if (!c->selected_entry || c->mini || at<0 || at>=4) return;
+    const category_t *cat=&categories[lv_obj_get_index(c->selected_entry)];
+    if (at && !cat->labels[at]) return;
+    c->section=at;
+    if (!cat->labels[0]) lv_obj_add_flag(c->sections,LV_OBJ_FLAG_HIDDEN);
+    else {
+        lv_obj_clear_flag(c->sections,LV_OBJ_FLAG_HIDDEN);
+        for (int i=0;i<4;i++) {
+            lv_obj_t *btn=lv_obj_get_child(c->sections,i);
+            if (i==at) lv_obj_add_state(btn,LV_STATE_CHECKED);
+            else lv_obj_clear_state(btn,LV_STATE_CHECKED|LV_STATE_FOCUS_KEY);
+            if (!cat->labels[i]) { lv_obj_add_flag(btn,LV_OBJ_FLAG_HIDDEN); continue; }
+            lv_obj_clear_flag(btn,LV_OBJ_FLAG_HIDDEN);
+            lv_obj_t *label=lv_obj_get_child(btn,0);
+            if (SDL_strcmp(lv_label_get_text(label),cat->labels[i]))
+                lv_label_set_text_static(label,cat->labels[i]);
+        }
+    }
+    show_pane(c,entries[cat->pages[at]].cls);
+}
+
+static void section_event(lv_event_t *e) {
+    settings_controller_t *c=lv_event_get_user_data(e);
+    if (!c->selected_entry || c->benchmark) return;
+    int at=lv_obj_get_index(lv_event_get_current_target(e));
+    lv_event_code_t code=lv_event_get_code(e);
+    if (code==LV_EVENT_CANCEL) { detail_defocus(c,e); return; }
+    if (code==LV_EVENT_CLICKED) {
+        settings_show_section(c,at);
+        focus_section(c);
+        lv_indev_t *dev=lv_indev_get_act();
+        if (dev && lv_indev_get_type(dev)==LV_INDEV_TYPE_KEYPAD) focus_body(c);
+    } else if (code==LV_EVENT_KEY) {
+        uint32_t key=lv_event_get_key(e);
+        if (key==LV_KEY_DOWN) { focus_body(c); return; }
+        if (key==LV_KEY_LEFT && !at) { detail_defocus(c,e); return; }
+        if (key!=LV_KEY_RIGHT && key!=LV_KEY_LEFT) return;
+        settings_show_section(c,at+(key==LV_KEY_RIGHT?1:-1));
+        focus_section(c);
+    }
+}
+
+static void make_sections(settings_controller_t *c) {
+    lv_obj_t *panel=c->detail;
+    lv_obj_clear_flag(panel,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_gap(panel,0,0);
+    c->section_group=lv_group_create();
+    lv_group_set_wrap(c->section_group,false);
+    c->sections=lv_obj_create(panel);
+    lv_obj_remove_style_all(c->sections);
+    lv_obj_set_size(c->sections,LV_PCT(100),LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(c->sections,LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_all(c->sections,LV_DPX(6),0);
+    lv_obj_set_style_pad_column(c->sections,LV_DPX(6),0);
+    lv_obj_clear_flag(c->sections,LV_OBJ_FLAG_SCROLLABLE);
+    for (int i=0;i<4;i++) {
+        lv_obj_t *btn=lv_btn_create(c->sections);
+        lv_obj_set_width(btn,0);
+        lv_obj_set_style_pad_hor(btn,LV_DPX(3),0);
+        lv_obj_set_flex_grow(btn,1);
+        lv_obj_set_style_shadow_width(btn,0,0);
+        lv_obj_set_style_bg_color(btn,lv_color_hex(0x15505a),LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(btn,lv_color_white(),LV_STATE_CHECKED);
+        lv_obj_clear_flag(btn,LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+        lv_obj_t *label=lv_label_create(btn);
+        lv_obj_set_width(label,LV_PCT(100));
+        lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+        lv_obj_center(label);
+        lv_group_add_obj(c->section_group,btn);
+        lv_obj_add_event_cb(btn,section_event,LV_EVENT_KEY,c);
+        lv_obj_add_event_cb(btn,section_event,LV_EVENT_CLICKED,c);
+        lv_obj_add_event_cb(btn,section_event,LV_EVENT_CANCEL,c);
+    }
+    c->detail=lv_obj_create(panel);
+    lv_obj_remove_style_all(c->detail);
+    lv_obj_set_size(c->detail,LV_PCT(100),0);
+    lv_obj_set_flex_grow(c->detail,1);
+    lv_obj_set_flex_flow(c->detail,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c->detail,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+}
+
+// A focus move only reveals the part of a row that is outside this list.
+// Never adjust the Settings window or align an already visible row to the top.
+static void reveal_row(lv_obj_t *nav,lv_obj_t *row) {
+    lv_obj_update_layout(nav);
+    lv_area_t inner,item;
+    lv_obj_get_content_coords(nav,&inner);
+    lv_obj_get_coords(row,&item);
+    int dy=item.y1<inner.y1 ? item.y1-inner.y1 : item.y2>inner.y2 ? item.y2-inner.y2 : 0;
+    if (dy) lv_obj_scroll_to_y(nav,lv_obj_get_scroll_y(nav)+dy,LV_ANIM_OFF);
+}
+
 static void render_overlay(lv_timer_t *t) {
     settings_controller_t *c=t->user_data;
     if (c->benchmark || !c->header_title) return;
@@ -181,6 +307,9 @@ static void on_view_created(lv_fragment_t *self, lv_obj_t *view) {
     } else {
         controller->nav_group = lv_group_create();
         controller->detail_group = lv_group_create();
+        make_sections(controller);
+        lv_obj_set_scroll_snap_y(controller->nav,LV_SCROLL_SNAP_NONE);
+        lv_obj_set_scroll_dir(controller->nav,LV_DIR_VER);
         controller->navigation = (menu_navigation_t){0};
         controller->preview = lv_timer_create(preview_due, MENU_SETTLE_MS, controller);
         if (controller->preview) lv_timer_pause(controller->preview);
@@ -193,18 +322,18 @@ static void on_view_created(lv_fragment_t *self, lv_obj_t *view) {
 
         lv_obj_add_event_cb(controller->nav, on_entry_focus, LV_EVENT_FOCUSED, controller);
         lv_obj_add_event_cb(controller->nav, on_entry_click, LV_EVENT_CLICKED, controller);
-        lv_obj_add_event_cb(controller->nav, on_nav_key, LV_EVENT_KEY, controller);
+        lv_obj_add_event_cb(controller->nav, on_nav_key, LV_EVENT_KEY | LV_EVENT_PREPROCESS, controller);
         lv_obj_add_event_cb(controller->nav, on_back_request, LV_EVENT_CANCEL, controller);
 
         app_input_set_group(&controller->app->ui.input, controller->nav_group);
 
-        for (int i = 0; i < entries_len; ++i) {
-            settings_entry_t entry = entries[i];
-            lv_obj_t *item_view = lv_list_add_btn(controller->nav, entry.icon, locstr(entry.name));
+        for (size_t i=0; i<sizeof(categories)/sizeof(*categories); ++i) {
+            settings_entry_t entry=entries[categories[i].pages[0]];
+            lv_obj_t *item_view=lv_list_add_btn(controller->nav,entry.icon,categories[i].title);
             lv_btn_set_icon_font(item_view, lv_theme_moonlight_get_iconfont_normal(item_view));
 
             lv_obj_set_style_bg_opa(item_view, LV_OPA_COVER, LV_STATE_FOCUS_KEY);
-            quick_focus(item_view);
+            lv_obj_clear_flag(item_view,LV_OBJ_FLAG_SCROLL_ON_FOCUS);
             if (menu_current()->fast_ui) {
                 lv_obj_t *text = lv_obj_get_child(item_view, -1);
                 if (text && lv_obj_check_type(text, &lv_label_class))
@@ -218,7 +347,7 @@ static void on_view_created(lv_fragment_t *self, lv_obj_t *view) {
         }
         controller->selected_entry = lv_obj_get_child(controller->nav, 0);
         if (controller->selected_entry) lv_obj_add_state(controller->selected_entry, LV_STATE_CHECKED);
-        show_pane(controller, entries[0].cls);
+        settings_show_section(controller,0);
     }
 }
 
@@ -234,7 +363,10 @@ static void before_delete(lv_fragment_t *self, lv_obj_t *view) {
     c->pending_pane = NULL;
     c->active_dropdown = NULL;
     c->selected_entry = NULL;
-    if (!c->mini) menu_pages_clear(&c->pages,c->detail_group);
+    if (!c->mini) {
+        lv_group_remove_all_objs(c->section_group);
+        menu_pages_clear(&c->pages,c->detail_group);
+    }
     else {
         lv_obj_t *content=lv_tabview_get_content(c->tabview);
         for (int i=0;i<entries_len;i++) {
@@ -261,6 +393,7 @@ static void on_destroy_view(lv_fragment_t *self, lv_obj_t *view) {
     } else {
         lv_group_del(controller->nav_group);
         lv_group_del(controller->detail_group);
+        lv_group_del(controller->section_group);
     }
 }
 
@@ -301,7 +434,7 @@ static void preview_due(lv_timer_t *timer) {
     if (c->app->ui.input.pointer_state == LV_INDEV_STATE_PRESSED || c->active_dropdown ||
         app_input_get_group(&c->app->ui.input) != c->nav_group) return;
     select_entry(c, target);
-    show_pane(c, cls);
+    settings_show_section(c,0);
 }
 
 static void on_entry_focus(lv_event_t *event) {
@@ -309,6 +442,7 @@ static void on_entry_focus(lv_event_t *event) {
     if (!c->base.managed || c->base.managed->destroying_obj) return;
     lv_obj_t *target = lv_event_get_target(event);
     if (lv_obj_get_parent(target) != c->nav || !target->user_data) return;
+    reveal_row(c->nav,target);
     const lv_fragment_class_t *cls = target->user_data;
     lv_indev_t *indev = lv_indev_get_act();
     bool key = menu_current()->fast_ui && (c->trial_key ||
@@ -324,7 +458,7 @@ static void on_entry_focus(lv_event_t *event) {
         return;
     }
     select_entry(c, target);
-    show_pane(c, cls);
+    settings_show_section(c,0);
 }
 
 static void show_pane(settings_controller_t *controller, const lv_fragment_class_t *cls) {
@@ -340,7 +474,8 @@ static void show_pane(settings_controller_t *controller, const lv_fragment_class
     const lv_fragment_class_t *old=pages->active ? pages->active->cls : NULL;
     // Dynamic panes and the preferences editor are always reconstructed.
     bool keep=clean && old!=&settings_pane_performance_cls && old!=&settings_pane_host_cls &&
-              old!=&settings_pane_engines_cls && old!=&settings_pane_auto_test_cls;
+              old!=&settings_pane_engines_cls && old!=&settings_pane_auto_test_cls &&
+              old!=&settings_pane_monitor_cls;
     uint64_t start=SDL_GetPerformanceCounter();
     bool hit=menu_pages_show(pages,controller->detail,controller->detail_group,cls,controller,
                              menu_current()->page_cache,keep);
@@ -355,7 +490,11 @@ static void on_entry_click(lv_event_t *event) {
     if (lv_obj_get_parent(target) != controller->nav || !target->user_data) return;
     select_entry(controller, target);
     controller->navigation.started = false;
-    show_pane(controller, target->user_data);
+    settings_show_section(controller,0);
+    if (!lv_obj_has_flag(controller->sections,LV_OBJ_FLAG_HIDDEN)) {
+        focus_section(controller);
+        return;
+    }
     lv_fragment_t *pane = controller->pages.active;
     if (!pane || !pane->obj) { return; }
     lv_obj_t *first_focusable = NULL;
@@ -374,6 +513,9 @@ static void on_entry_click(lv_event_t *event) {
 }
 
 static void on_nav_key(lv_event_t *event) {
+    // A bubbled arrow otherwise also scrolls the list by 1/4 of its height.
+    if (lv_obj_get_parent(lv_event_get_target(event))!=lv_event_get_current_target(event)) return;
+    lv_event_stop_processing(event);
     settings_controller_t *controller = event->user_data;
     switch (lv_event_get_key(event)) {
         case LV_KEY_DOWN: {
@@ -411,7 +553,10 @@ static void on_detail_key(lv_event_t *e) {
         case LV_KEY_UP: {
             if (controller->active_dropdown) { return; }
             lv_group_t *group = controller->detail_group;
+            lv_obj_t *old=lv_group_get_focused(group);
             lv_group_focus_prev(group);
+            if (old==lv_group_get_focused(group) && !lv_obj_has_flag(controller->sections,LV_OBJ_FLAG_HIDDEN))
+                focus_section(controller);
             break;
         }
         case LV_KEY_DOWN: {
@@ -448,7 +593,8 @@ static void on_back_request(lv_event_t *e) {
         controller->active_dropdown = NULL;
         return;
     }
-    if (lv_obj_has_state(controller->detail, LV_STATE_FOCUS_KEY)) {
+    if (app_input_get_group(&controller->app->ui.input)==controller->detail_group ||
+        lv_obj_has_state(controller->detail, LV_STATE_FOCUS_KEY)) {
         detail_defocus(controller, e);
     } else {
         settings_close(e);

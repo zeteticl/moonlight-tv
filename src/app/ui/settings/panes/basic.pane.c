@@ -68,14 +68,14 @@ static void update_stream(basic_pane_t *pane) {
                               target.height, target.fps, codec, target.kbps % 1000 ? target.kbps : target.kbps / 1000,
                               target.kbps % 1000 ? "kbps" : "Mbps");
         lv_label_set_text_static(pane->hint, target.kbps != p->kbps || target.height != p->height || target.fps != p->fps
-            ? "The decoder or a limit in Rate & Recovery reduced this target."
+            ? "The decoder or a limit in Moonlight Lab > Recovery reduced this target."
             : id == ML_HIGH_QUALITY
             ? "Try 20 Mbps for fast camera turns. If playback stutters, try Balanced."
             : id == ML_BALANCED ? "Keep 1080p60 at half the High quality bitrate."
                                : "Use H.264 at 720p. The bitrate target matches Balanced.");
     } else {
         lv_label_set_text_static(pane->summary, "Adjust Quality and Bitrate below.");
-        lv_label_set_text_static(pane->hint, "Choose your codec and HDR in Video Settings.");
+        lv_label_set_text_static(pane->hint, "Choose your codec and HDR in Stream > Video.");
         if (app_configuration->stream.width > 1920 && app_configuration->stream.height > 1080 &&
             app_configuration->stream.fps > 60) {
             lv_label_set_text_static(pane->res_warning, "If playback stutters, try 1080p or 60 FPS.");
@@ -206,7 +206,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_set_width(language_dropdown, LV_PCT(100));
 #endif
 
-    pref_desc_label(view, "Close Settings and reconnect to apply. Stream Engines controls the connection mode.", false);
+    pref_desc_label(view, "Close Settings and reconnect to apply. Select a mode in Moonlight Lab > Engines.", false);
     lv_obj_add_event_cb(picker, on_preset_changed, LV_EVENT_VALUE_CHANGED, pane);
     update_stream(pane);
 

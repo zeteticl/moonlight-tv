@@ -24,7 +24,8 @@ typedef struct {
     uint64_t last_submit, last_arrival;
     uint32_t last_flush, early, backlog, histogram[101], intervals, peak, resets;
     int clean, poor;
-    bool catchup;
+    bool catchup, smart_rate, adaptive_slack, no_pacing;
+    uint32_t jitter_us;
     int last_depth;
     uint64_t last_wait;
 } lab_policy_t;
@@ -49,15 +50,30 @@ static inline int lab_schedule(lab_policy_t *p, int mode, int fps, int pending, 
         p->resets++;
         return -1;
     }
-    if (pending || wait > 2000 || !p->last_submit || mode == LAB_LOW || now <= p->last_submit) return 0;
+    if (p->no_pacing || pending || wait > 2000 || !p->last_submit || mode == LAB_LOW || now <= p->last_submit) return 0;
     uint64_t elapsed = now - p->last_submit;
     if (elapsed >= (uint64_t)period) return 0;
     int early = (period - (int)elapsed) / 1000;
     int cap = mode == LAB_SMOOTH ? 5 : 2;
     if (mode == LAB_ADAPT && early < 3) return 0;
+    if (p->adaptive_slack) {
+        int budget=1+(int)(p->jitter_us/2000);
+        if (cap>budget) cap=budget;
+        if (key) return 0;
+    }
     return early < cap ? early : cap;
 }
 
+// Estimate arrival jitter from timestamps, never decoder sleep or queue time.
+static inline void lab_slack(lab_policy_t *p,uint64_t arrival,int fps) {
+    if (!p->adaptive_slack || !p->last_arrival || fps<=0 || fps>240 || arrival<=p->last_arrival) return;
+    uint64_t delta=arrival-p->last_arrival, period=1000000u/(unsigned)fps;
+    uint64_t error=delta>period ? delta-period : period-delta;
+    p->jitter_us=(p->jitter_us*7+(uint32_t)(error>32000?32000:error))/8;
+}
+static inline unsigned lab_watchdog_ms(bool early,bool started) {
+    return early && started ? 750u : 2500u;
+}
 static inline void lab_interval(lab_policy_t *p, uint64_t arrival, int pending) {
     if (p->last_arrival && arrival > p->last_arrival) {
         uint64_t ms = (arrival - p->last_arrival + 500) / 1000;
@@ -95,9 +111,11 @@ static inline int lab_next_rate(lab_policy_t *p, int current, int low, int high,
                (rtt > 45 && variance > 12);
     p->poor = bad ? p->poor + 1 : 0;
     p->clean = !bad && !gaps && variance < 8 && rtt < 40 ? p->clean + 1 : 0;
-    if (p->poor >= 2) {
+    bool severe=count && (uint64_t)gaps*10 >= count;
+    if (p->poor >= (p->smart_rate && !severe ? 3 : 2)) {
         p->poor = 0;
-        int next = current * (75 + 5 * priority) / 100;
+        int fraction = p->smart_rate && !severe ? 90 : 75 + 5 * priority;
+        int next = current * fraction / 100;
         return next < low ? low : next;
     }
     if (p->clean >= (recovery == 0 ? 12 : recovery == 2 ? 4 : 8)) {

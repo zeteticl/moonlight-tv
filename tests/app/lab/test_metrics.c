@@ -141,7 +141,10 @@ int main(void) {
     lab_packet(&probe,2,30100);
     lab_packet(&probe,1,30200);
     lab_packet(&probe,2,30230);
-    lab_repaired(&probe,1100,30130);
+    probe.expedite=true;
+    lab_on_repair(&probe,1100,30130);
+    for(int i=0;i<3;i++) CHECK(lab_drain_repair(&probe));
+    CHECK(!lab_drain_repair(&probe));
     lab_rx_window_t rx=lab_take_rx(&probe);
     CHECK(rx.packets==5 && rx.holes==1 && rx.late==2);
     CHECK(rx.repaired==1 && rx.repair_span==29030 && rx.silence==29000);

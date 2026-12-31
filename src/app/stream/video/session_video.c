@@ -55,8 +55,11 @@ static uint32_t rs_delta(int id,int total) {
 }
 #endif
 static bool report_pending;
+static uint32_t comparison_host;
+static int comparison_game;
+static bool comparison_finished;
 
-void lab_test_start(lab_options_t *l) {
+void lab_test_start(lab_options_t *l,uint32_t host,int game) {
     int n=lab_test_count(l->rust_test);
     l->plan_at=l->plan_len=0;
     SDL_AtomicLock(&previous_lock);
@@ -73,6 +76,9 @@ void lab_test_start(lab_options_t *l) {
         }
     } else for(int i=0;i<n;i++) l->plan[l->plan_len++]=i;
     if (l->plan_len) {
+        comparison_finished=false;
+        comparison_host=host;
+        comparison_game=game;
         for(int i=0;i<LAB_MODE_COUNT;i++)
             comparisons[i]=(lab_result_t){.test_count=n,.tested=true,.status=LAB_SKIP};
         l->engine=l->plan[0];
@@ -95,6 +101,7 @@ void lab_test_finish(int mode,int error,bool stopped) {
                   stopped && !error ? LAB_CANCEL : LAB_FAIL,error);
     SDL_AtomicLock(&previous_lock);
     lab_rank(comparisons);
+    comparison_finished=!stopped && !error;
     report_pending=true;
     SDL_AtomicUnlock(&previous_lock);
 }
@@ -124,6 +131,26 @@ int lab_test_completed(lab_result_t runs[LAB_MODE_COUNT]) {
     // A completed comparison with missing samples still needs an explanation.
     // The result page suppresses Apply and offers a fresh test.
     return best>=0 ? best : 0;
+}
+
+int lab_auto_engine(uint32_t host,int game,int width,int height,int fps,int kbps,
+                    int budget,int audio,bool rust,int *matched_audio) {
+    int mode=-1;
+    SDL_AtomicLock(&previous_lock);
+    if (host && comparison_finished && comparison_host==host && comparison_game==game &&
+        lab_can_apply(comparisons)) {
+        int i=lab_best(comparisons);
+        if (i>=0 && (rust || i<LAB_RUST)) {
+            const lab_result_t *r=&comparisons[i];
+            if (r->width==width && r->height==height && r->fps==fps && r->target_kbps==kbps &&
+                r->budget==budget && (audio==3 || audio==r->audio_mode)) {
+                *matched_audio=r->audio_mode;
+                mode=i;
+            }
+        }
+    }
+    SDL_AtomicUnlock(&previous_lock);
+    return mode;
 }
 
 static uint8_t timeline[60];
@@ -242,7 +269,9 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
     vdec_stream_format = videoFormat;
     vdec_stream_info.format = video_format_name(videoFormat);
     sequence = (video_sequence_t) {0};
-    policy = (lab_policy_t){.last_flush = SDL_GetTicks(), .catchup = session->lab.catchup};
+    policy = (lab_policy_t){.last_flush=SDL_GetTicks(),.catchup=session->lab.catchup,
+        .no_pacing=!session->lab.pacing,.adaptive_slack=session->lab.jitter_buffer,
+        .smart_rate=session->lab.smart_rate};
     accepted = (lab_clock_t){0};
     result = (lab_result_t){.width=width, .height=height, .fps=redrawRate};
     result.target_kbps=session->config.stream.bitrate;
@@ -375,6 +404,9 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     }
     pause = lab_catchup(&accepted, pause, session->config.stream.fps, began, age, pending,
                         policy.catchup && session->lab.engine >= LAB_ADAPT && session->lab.engine < LAB_RUST);
+#ifdef ML_LAB_IDR
+    if (lab_drain_repair(&ml_rx)) pause=0;
+#endif
     if (guard_active) pause = lab_guard_pause(pause, guard_hold, age);
     if (pause > 0) SDL_Delay((unsigned)pause);
     policy.last_submit = pause ? LiGetMicroseconds() : began;
@@ -417,6 +449,9 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         if (ml_rx.enabled) {
             metrics.have_rx = true;
             metrics.rx = lab_take_rx(&ml_rx);
+            metrics.seq_gaps=metrics.rx.holes;
+            metrics.fec=metrics.rx.repaired;
+            metrics.late=metrics.rx.late;
         }
 #endif
 #ifdef ML_DUAL_CORE
@@ -455,6 +490,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     metrics.queued = session->lab.queued_video;
     if (age > metrics.max_queue_us)
         metrics.max_queue_us = age > UINT32_MAX ? UINT32_MAX : (uint32_t)age;
+    lab_slack(&policy,decodeUnit->receiveTimeUs,session->config.stream.fps);
     lab_interval(&policy, decodeUnit->receiveTimeUs, pending);
     metrics.arrivals++;
     if (advance || !session->lab.unique_frames) {
@@ -510,6 +546,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
                          finished, decodeUnit->frameHostProcessingLatency, (unsigned)length,
                          (unsigned)session->config.stream.fps);
         } else accepted.last_ok = finished;
+        if (!last_submit_ms) SDL_AtomicSet(&session->video_started,1);
         last_submit_ms=SDL_GetTicks();
         if (gap_started) {
             metrics.recovered_ms+=last_submit_ms-gap_started;

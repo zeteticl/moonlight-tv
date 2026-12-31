@@ -110,7 +110,8 @@ int main(int argc,char **argv) {
     CHECK(!config.lab.recommended && !lv_obj_has_state(mode,LV_STATE_DISABLED));
     lv_obj_del(engines);
     const lv_fragment_class_t *classes[]={&settings_pane_engines_cls,&settings_pane_recover_cls,
-        &settings_pane_monitor_cls,&settings_pane_touch_cls,&settings_pane_layout_cls,&settings_pane_auto_test_cls};
+        &settings_pane_monitor_cls,&settings_pane_touch_cls,&settings_pane_layout_cls,&settings_pane_auto_test_cls,
+        &settings_pane_tuning_cls};
     // Exceed the small list buffer midway, then edit the original input.
     char long_name[425];
     memset(long_name,'Q',sizeof(long_name)-1);
@@ -129,7 +130,7 @@ int main(int argc,char **argv) {
     unsigned controls=0;
     for (int n=0;n<120;n++) {
         config.lab.compare=true;
-        lv_fragment_t *f=lv_fragment_create(classes[n%6],NULL);
+        lv_fragment_t *f=lv_fragment_create(classes[n%7],NULL);
         lv_obj_t *view=lv_fragment_create_obj(f,container);
         lv_obj_update_layout(view);
         CHECK(lv_obj_get_width(view)<=lv_obj_get_width(container));
@@ -141,7 +142,7 @@ int main(int argc,char **argv) {
             last=lv_obj_get_y(o)+lv_obj_get_height(o)-1;
             if (lv_obj_is_group_def(o)) lv_group_add_obj(g,o);
 #ifdef ML_DUAL_CORE
-            if (lv_obj_check_type(o,&lv_btn_class) && n%6==5) {
+            if (lv_obj_check_type(o,&lv_btn_class) && n%7==5) {
                 lv_event_send(o,LV_EVENT_CLICKED,NULL);
                 lv_tick_inc(200);
                 lv_timer_handler();
@@ -156,7 +157,7 @@ int main(int argc,char **argv) {
                 controls++;
             } else if(lv_obj_check_type(o,&lv_dropdown_class)) {
 #ifdef ML_DUAL_CORE
-                if (n%6==5 && strstr(lv_dropdown_get_options(o),"Selected mode - 10 min")) {
+                if (n%7==5 && strstr(lv_dropdown_get_options(o),"Selected mode - 10 min")) {
                     lv_dropdown_set_selected(o,2);
                     lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
                     CHECK(config.lab.suite==3);
@@ -164,7 +165,7 @@ int main(int argc,char **argv) {
                     lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
                     CHECK(config.lab.suite==2);
                 }
-                if (lv_dropdown_get_option_cnt(o)==9 && n%6==0) {
+                if (lv_dropdown_get_option_cnt(o)==9 && n%7==0) {
                     for (int mode=5;mode<9;++mode) {
                         lv_dropdown_set_selected(o,mode);
                         lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
@@ -192,9 +193,13 @@ int main(int argc,char **argv) {
     lv_group_del(g);
     CHECK(config.lab.engine==1 && config.lab.touch==1 && config.lab.sidebar && config.lab.dashboard);
     CHECK(config.lab.compare_1080 && config.lab.auto_test);
+    CHECK(config.lab.pacing && config.lab.jitter_buffer && config.lab.fast_keyframe && config.lab.fec_drain);
+    CHECK(config.lab.quiet_cpu && config.lab.smart_rate && config.lab.auto_engine);
+    CHECK(stream_poll_ms(true,true,2000,0)==6 && stream_poll_ms(true,true,1999,0)==3);
+    CHECK(stream_poll_ms(false,true,3000,0)==1 && stream_poll_ms(true,true,0,0)==1);
     CHECK(config.lab.idle_stream && config.lab.catchup && config.lab.trace);
 #ifdef ML_DUAL_CORE
-    CHECK(config.lab.rust_test && config.lab.rust_diagnostics);
+    CHECK(config.lab.rust_test && config.lab.rust_diagnostics && config.lab.rust_drain);
 #endif
     lab_result_t runs[LAB_MODE_COUNT]={0};
     for(int i=0;i<LAB_MODE_COUNT;i++) {
