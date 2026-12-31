@@ -15,7 +15,9 @@ typedef struct {
     uint32_t max_queue_us;
     int mode, target, advised, depth, p95, p99, resets;
     int cpu_pct, rss_kib, temp_c, mhz;
-    bool queued, warmup;
+    uint32_t assembly_max, queue_full, video_skipped, audio_skipped;
+    uint32_t packets, seq_gaps, late, fec;
+    bool queued, warmup, rust_details;
 } lab_window_t;
 
 typedef struct {

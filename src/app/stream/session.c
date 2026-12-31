@@ -51,6 +51,7 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
         l->priority = profile - 1;
     }
     if (l->auto_test) {
+        if (server->isGfe) l->rust_test=false;
         app->settings.lab.auto_test = false;
         app->settings.lab.sweep_left = app->settings.lab.sweep_right = false;
         if (session->config.view_only) l->sweep_left=l->sweep_right=false;
@@ -247,7 +248,7 @@ void streaming_set_hdr(session_t *session, bool hdr) {
     SS_HDR_METADATA hdr_metadata;
     if (!hdr) {
         SS4S_PlayerVideoSetHDRInfo(session->player, NULL);
-    } else if (LiGetHdrMetadata(&hdr_metadata)) {
+    } else if (session->lab.engine<LAB_RUST && LiGetHdrMetadata(&hdr_metadata)) {
         SS4S_VideoHDRInfo info = {
                 .displayPrimariesX = {
                         hdr_metadata.displayPrimaries[0].x,

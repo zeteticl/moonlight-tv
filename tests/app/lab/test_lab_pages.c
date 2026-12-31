@@ -23,6 +23,17 @@ static void lab_log_report(char *s,size_t n) {
              "25.00 to 12.30 Mbps. Frame gaps: 4. Decoder pauses: 0. RTT 5 ms. App CPU 124%%. Zone 0 56 C.\nScene changes can also lower bitrate.\n"
              "Older samples were removed to keep the file within 1 MiB.");
 }
+#ifdef ML_DUAL_CORE
+#define LAB_REPLAY_TEST
+typedef int SDL_atomic_t;
+static int SDL_AtomicGet(int *v){return *v;}
+static void SDL_AtomicSet(int *v,int value){*v=value;}
+static int SDL_AtomicCAS(int *v,int a,int b){if(*v!=a)return 0; *v=b;return 1;}
+int ml_rs_replay(uint32_t scenario,uint32_t out[4]){
+    out[0]=600;out[1]=scenario;out[2]=120-scenario;out[3]=1;
+    return 0;
+}
+#endif
 #include "lab_pages.h"
 #include "ui/streaming/lab_results.h"
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;} } while(0)
@@ -90,11 +101,30 @@ int main(int argc,char **argv) {
             CHECK(lv_obj_get_y(o)>last);
             last=lv_obj_get_y(o)+lv_obj_get_height(o)-1;
             if (lv_obj_is_group_def(o)) lv_group_add_obj(g,o);
+#ifdef ML_DUAL_CORE
+            if (lv_obj_check_type(o,&lv_btn_class) && n%6==5) {
+                lv_event_send(o,LV_EVENT_CLICKED,NULL);
+                lv_tick_inc(200);
+                lv_timer_handler();
+                CHECK(SDL_AtomicGet(&replay_finished)==9);
+                CHECK(strstr(lv_label_get_text(lv_obj_get_child(view,i+1)),"18 frames lost"));
+                lv_obj_update_layout(view);
+            }
+#endif
             if (lv_obj_check_type(o,&lv_checkbox_class)) {
                 lv_obj_add_state(o,LV_STATE_CHECKED);
                 lv_event_send(o,LV_EVENT_CLICKED,NULL);
                 controls++;
             } else if(lv_obj_check_type(o,&lv_dropdown_class)) {
+#ifdef ML_DUAL_CORE
+                if (lv_dropdown_get_option_cnt(o)==9 && n%6==0) {
+                    for (int mode=5;mode<9;++mode) {
+                        lv_dropdown_set_selected(o,mode);
+                        lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
+                        CHECK(config.lab.engine==mode);
+                    }
+                }
+#endif
                 lv_dropdown_set_selected(o,1);
                 lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
                 controls++;
@@ -112,13 +142,16 @@ int main(int argc,char **argv) {
     }
     lv_group_del(g);
     CHECK(config.lab.engine==1 && config.lab.touch==1 && config.lab.sidebar && config.lab.dashboard);
+#ifdef ML_DUAL_CORE
+    CHECK(config.lab.rust_test && config.lab.rust_diagnostics);
+#endif
     lab_result_t runs[LAB_MODE_COUNT]={0};
     for(int i=0;i<LAB_MODE_COUNT;i++) {
         runs[i]=(lab_result_t){.fps=60,.width=1920,.height=1080,.target_kbps=20000,
             .submitted=60,.submit_us=60000+i*12000,.codec="H265",.sweep=true};
         lab_record(&runs[i],1000,60,0,2200000,22,5);
     }
-    for(int j=0;j<5;j++) {
+    for(int j=0;j<LAB_MODE_COUNT;j++) {
         lv_obj_t *dialog=lab_result_page(runs,j);
         lv_obj_update_layout(dialog);
         lv_area_t a;

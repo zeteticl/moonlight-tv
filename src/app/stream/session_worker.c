@@ -2,6 +2,9 @@
 #include "video/lab_log.h"
 #include <SDL_timer.h>
 #include "session_worker.h"
+#ifdef ML_DUAL_CORE
+#include "rust_engine.h"
+#endif
 #include "video/idr_retry.h"
 #include "session_priv.h"
 #include "app.h"
@@ -77,7 +80,8 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     lab_end_t outcome = END_STOP;
     if (!s->interrupted) {
         if (s->recover_pending) outcome=END_RETRY;
-        else if (s->lab.auto_test && lab_next_engine(s->lab.engine,SDL_AtomicGet(&s->round_done),false)>=0)
+        else if (s->lab.auto_test && s->lab.engine+1 < lab_test_count(s->lab.rust_test) &&
+                 lab_next_engine(s->lab.engine,SDL_AtomicGet(&s->round_done),false)>=0)
             outcome=END_ADVANCE;
     }
     s->recover_pending = false;
@@ -122,6 +126,15 @@ static bool retry_after_pause(session_t *s, bool use_h264, bool advance) {
     }
     SDL_UnlockMutex(s->mutex);
     return false;
+}
+
+static void stop_core(session_t *s) {
+#ifdef ML_DUAL_CORE
+    if (s->lab.engine>=LAB_RUST) { rust_stop(); return; }
+#else
+    (void)s;
+#endif
+    LiStopConnection();
 }
 
 int session_worker(session_t *session) {
@@ -172,6 +185,11 @@ start_stream:
     SDL_AtomicSet(&session->mhz,-1);
     SDL_AtomicSet(&session->cpu_pct,-1);
     SDL_AtomicSet(&session->rss_kib,-1);
+    if (session->lab.engine>=LAB_RUST && server->isGfe) {
+        streaming_error(session,GS_BAD_CONF,"NVIDIA GameStream needs a Common C mode. Select Direct in Stream Engines.");
+        session_set_state(session,STREAMING_ERROR);
+        goto thread_cleanup;
+    }
     int ret = gs_start_app(client, server, &session->config.stream, appId, server->isGfe, session->config.sops,
                            session->config.local_audio, mask, surround_params);
     SDL_LockMutex(session->mutex);
@@ -219,9 +237,14 @@ start_stream:
     video.capabilities = lab_video_capabilities(video.capabilities, session->lab.queued_video);
     AUDIO_RENDERER_CALLBACKS audio = ss4s_aud_callbacks;
     if (session->lab.audio_queue) audio.capabilities &= ~CAPABILITY_DIRECT_SUBMIT;
-    int startResult = LiStartConnection(&server->serverInfo, &session->config.stream,
-                                        session_connection_callbacks_prepare(session),
-                                        &video, &audio, session, 0, session, 0);
+    CONNECTION_LISTENER_CALLBACKS *cb=session_connection_callbacks_prepare(session);
+    int startResult;
+#ifdef ML_DUAL_CORE
+    if (session->lab.engine>=LAB_RUST) startResult=rust_start(session,mask,cb);
+    else
+#endif
+        startResult=LiStartConnection(&server->serverInfo,&session->config.stream,cb,
+                                      &video,&audio,session,0,session,0);
     if (startResult != 0) {
         bool decoder_error = startResult == CALLBACKS_SESSION_ERROR_VDEC_UNSUPPORTED ||
                              startResult == CALLBACKS_SESSION_ERROR_VDEC_ERROR;
@@ -232,6 +255,10 @@ start_stream:
         }
         session_set_state(session, STREAMING_ERROR);
         switch (startResult) {
+            case -301: case -302: case -303: case -304: case -305: case -306: case -307:
+                streaming_error(session, startResult,
+                    "Rust could not start (%d). Check the host or select Direct in Stream Engines.", startResult);
+                break;
             case CALLBACKS_SESSION_ERROR_VDEC_UNSUPPORTED:
                 streaming_error(session, GS_WRONG_STATE, "Unsupported video codec.");
                 break;
@@ -260,7 +287,7 @@ start_stream:
     if (!stop_now) session->state=STREAMING_STREAMING;
     SDL_UnlockMutex(session->mutex);
     if (stop_now) {
-        LiStopConnection();
+        stop_core(session);
         goto thread_cleanup;
     }
     bus_pushevent(USER_STREAM_OPEN, NULL, NULL);
@@ -269,7 +296,7 @@ start_stream:
     // Allow the common-c input thread to flush the final neutral report.
     if (SDL_AtomicGet(&session->sweep_sent)) SDL_Delay(50);
     bus_pushevent(USER_STREAM_CLOSE, NULL, NULL);
-    LiStopConnection();
+    stop_core(session);
     if (outcome != END_STOP) {
         session_connection_callbacks_reset(session);
         close_player(session);

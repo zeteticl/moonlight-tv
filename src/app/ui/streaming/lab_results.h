@@ -38,7 +38,7 @@ static inline lv_obj_t *lab_result_page(const lab_result_t runs[LAB_MODE_COUNT],
                   status==LAB_MOTION_STOPPED ? "Automatic movement stopped." : "Insufficient samples.");
     result_text(body,text,true);
     if (status!=LAB_VALID) best=-2;
-    for (int i=-1;i<LAB_MODE_COUNT;i++) {
+    for (int i=-1;i<lab_result_count(runs);i++) {
         lv_obj_t *row=lv_obj_create(body);
         lv_obj_remove_style_all(row);
         lv_obj_set_size(row,LV_PCT(100),LV_SIZE_CONTENT);
@@ -71,7 +71,9 @@ static inline lv_obj_t *lab_result_page(const lab_result_t runs[LAB_MODE_COUNT],
             lv_obj_set_width(label,LV_PCT(widths[j]));
         }
     }
-    result_text(body,"Rust - skipped (no webOS core)     WebRTC - skipped (needs relay and client)",false);
+    if (lab_result_count(runs)==LAB_C_COUNT)
+        result_text(body,"Only Common C was tested. Rust was off or unavailable.",false);
+    result_text(body,"WebRTC skipped. A relay and compatible client are required.",false);
     result_text(body,"Score out of 100 rewards submitted frames and low delay. *Includes queue wait. Gaps count missing frame numbers.",false);
     if (status==LAB_VALID && r->sweep)
         result_text(body,"Stick commands were sent. Check that the game actually moved.",false);

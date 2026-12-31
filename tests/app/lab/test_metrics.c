@@ -46,6 +46,9 @@ int main(void) {
                       .queued=true, .max_queue_us=4500, .cpu_pct=124, .rss_kib=56789, .temp_c=-1, .mhz=700};
     CHECK(lab_mbps(w.bytes,1000)==24 && lab_mbps(w.bytes,2000)==12 && !lab_mbps(1,0));
     char report[512];
+    w.rust_details=true;
+    w.assembly_max=1190;
+    w.video_skipped=2;
     for (int mask = 0; mask < 8; ++mask) {
         lab_log_open(&log, ".", mask & 1, mask & 2, mask & 4, 1);
         CHECK(lab_log_active(&log) == !!mask && !log.file);
@@ -66,6 +69,7 @@ int main(void) {
         CHECK(!!strstr(buf,"ML_BENCH_V1 duration_ms=1000 total=62 received=60 submitted=59 dropped=2") == !!(mask&1));
         CHECK(!!strstr(buf,"queued=1 max_wait_us=4500") == !!(mask&2));
         CHECK(!!strstr(buf,"mbps=24.000") == !!(mask&2));
+        CHECK(!!strstr(buf,"ML_RUST_V1 assembly_max_us=1190 queue_full=0 skipped_video=2") == !!(mask&3));
         CHECK(!!strstr(buf,"ML_PROCESS_V1 duration_ms=1000 cpu_pct=124.0 rss_kib=56789") == !!(mask&4));
         CHECK(!!strstr(buf,"ML_SENSOR_V1 zone0_c=-1 cpu0_mhz=700") == !!(mask&4));
     }

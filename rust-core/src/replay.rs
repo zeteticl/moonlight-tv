@@ -1,0 +1,174 @@
+//! Local synthetic workload. No network, game data, host input or decoder.
+//! Use the same protocol packetizer/depacketizer as the live Rust engine.
+use moonlight_common::{
+    proto::stream::{
+        runtime::{Receive, UdpStream},
+        video::{
+            depayloader::VideoDepayloaderConfig,
+            payloader::{VideoPayloader, VideoPayloaderConfig, VideoPayloaderFecConfig},
+            stream::{VideoStream, VideoStreamConfig, VideoStreamEvent},
+        },
+    },
+    types::{
+        Instant,
+        server::ServerVersion,
+        video::{ServerFrameType, VideoFormat},
+    },
+};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    time::Duration,
+};
+
+pub fn trace(
+    case: u32,
+    frames: u32,
+    mut received: impl FnMut(moonlight_common::types::video::frame::VideoFrame),
+) -> Option<[u32; 4]> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 47998));
+    let version = ServerVersion::new(7, 1, 431, -1);
+    let mut now = Instant::ZERO;
+    let mut source = VideoPayloader::new_unencrypted(VideoPayloaderConfig {
+        server_version: version,
+        packet_size: 1024,
+        max_data_shards_per_block: 100,
+        fec: Some(VideoPayloaderFecConfig {
+            min_required_fec_packets: 1,
+            fec_percentage: 25,
+        }),
+        encryption: None,
+    });
+    let mut rx = VideoStream::new_unencrypted(
+        now,
+        VideoStreamConfig {
+            addr,
+            queue: VideoDepayloaderConfig {
+                packet_size: 1024,
+                format: VideoFormat::Av1Main8,
+                server_version: version,
+                encryption: None,
+            },
+            fps: 60,
+            sunshine_ping: None,
+        },
+    );
+    let (mut packets, mut missing, mut complete, mut requests) = (0u32, 0u32, 0u32, 0u32);
+    let mut request = false;
+    for i in 0..frames {
+        let key = i % 30 == 0 || request;
+        request = false;
+        source
+            .push_frame(
+                i * 1500,
+                None,
+                if key {
+                    ServerFrameType::Idr
+                } else {
+                    ServerFrameType::PFrame
+                },
+                &[0x55; 3400],
+            )
+            .ok()?;
+        let mut frame = Vec::with_capacity(6);
+        while let Some(p) = source.poll_packet() {
+            frame.push(p);
+        }
+        if case == 6 && i % 3 == 0 {
+            frame.swap(0, 1);
+        }
+        let loss = match case {
+            1 => 1,
+            2 => 3,
+            3 => 5,
+            _ => 0,
+        };
+        let jitter = match case {
+            4 => 5,
+            5 => 20,
+            _ => 0,
+        };
+        let timed = Instant::ZERO
+            + Duration::from_micros(i as u64 * 16667 + (i % 2 * jitter * 1000) as u64);
+        now = now.max(timed);
+        rx.handle_timeout(now).ok()?;
+        for data in frame {
+            packets += 1;
+            if (packets.wrapping_mul(37) % 100) < loss
+                || (case == 7 && (36..39).contains(&i))
+                || (case == 8 && (36..54).contains(&i))
+            {
+                missing += 1;
+                continue;
+            }
+            now = now + Duration::from_micros(100);
+            rx.handle_receive(
+                now,
+                Receive {
+                    source: addr,
+                    data: &data,
+                },
+            )
+            .ok()?;
+            while let Some(event) = rx.poll_event() {
+                match event {
+                    VideoStreamEvent::OnFrame(f) => {
+                        complete += 1;
+                        received(f);
+                    }
+                    VideoStreamEvent::SignalIdr => {
+                        requests += 1;
+                        request = true;
+                    }
+                }
+            }
+        }
+    }
+    Some([packets, missing, complete, requests])
+}
+
+/// # Safety
+/// out must have space for four u32 counters. Executed on the replay worker.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ml_rs_replay(case: u32, out: *mut u32) -> i32 {
+    if out.is_null() || case > 8 {
+        return -1;
+    }
+    match std::panic::catch_unwind(|| trace(case, 120, |_| {})) {
+        Ok(Some(values)) => {
+            unsafe {
+                std::ptr::copy_nonoverlapping(values.as_ptr(), out, 4);
+            };
+            0
+        }
+        _ => -1,
+    }
+}
+
+#[test]
+fn recovery_and_timing() {
+    let mut elapsed = 0;
+    for case in 0..9 {
+        let [n, d, f, idr] = trace(case, 120, |v| {
+            assert!(v.timings.enqueue_time >= v.timings.receive_time);
+            elapsed += (v.timings.enqueue_time - v.timings.receive_time).as_micros();
+            assert_eq!(v.buffers.iter().map(|x| x.data.len()).sum::<usize>(), 3400);
+        })
+        .unwrap();
+        assert!(n >= 480 && f > 0);
+        if case <= 6 {
+            assert_eq!(f, 120, "case {case}");
+        }
+        if (1..=3).contains(&case) {
+            assert!(d > 0);
+        }
+        if case >= 7 {
+            assert!(idr > 0 && f < 120 && f >= 60);
+        }
+    }
+    assert!(elapsed > 0);
+}
+#[test]
+fn long_session() {
+    let [_, _, n, _] = trace(0, 3600, |_| {}).unwrap();
+    assert_eq!(n, 3600);
+}

@@ -52,3 +52,13 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(menu_driver PROPERTIES TIMEOUT 60)
 endif()
 add_subdirectory(../stream/recovery replay)
+
+# Exercise the extra choices in the real LVGL driver without linking a network client.
+option(TEST_DUAL_CORE "Exercise both protocol families" ON)
+if(TEST_DUAL_CORE)
+    foreach(t test_lab_pages test_menu_driver test_lab_policy test_metrics)
+        if(TARGET ${t})
+            target_compile_definitions(${t} PRIVATE ML_DUAL_CORE=1)
+        endif()
+    endforeach()
+endif()

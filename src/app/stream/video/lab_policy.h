@@ -4,9 +4,19 @@
 #include <string.h>
 #include <stdio.h>
 
-enum { LAB_DIRECT, LAB_QUEUE, LAB_ADAPT, LAB_LOW, LAB_SMOOTH, LAB_MODE_COUNT };
+enum {
+    LAB_DIRECT, LAB_QUEUE, LAB_ADAPT, LAB_LOW, LAB_SMOOTH, LAB_C_COUNT,
+    LAB_RUST = LAB_C_COUNT, LAB_RUST_LOW, LAB_RUST_ADAPT, LAB_RUST_RECOVERY,
+#ifdef ML_DUAL_CORE
+    LAB_MODE_COUNT
+#else
+    LAB_MODE_COUNT = LAB_C_COUNT
+#endif
+};
+static inline int lab_test_count(bool rust) { return rust ? LAB_MODE_COUNT : LAB_C_COUNT; }
 static inline const char *lab_engine_name(int mode) {
-    static const char *const names[] = {"Direct", "Queued", "Adaptive", "Low delay", "Smooth"};
+    static const char *const names[] = {"Direct", "Queued", "Adaptive", "Low delay", "Smooth",
+        "Rust Standard", "Rust Low Delay", "Rust Adaptive", "Rust Recovery"};
     return names[mode >= 0 && mode < LAB_MODE_COUNT ? mode : 0];
 }
 
@@ -20,7 +30,7 @@ typedef struct {
 // A refresh discards the dependency chain only via common-c's DR_NEED_IDR.
 static inline int lab_schedule(lab_policy_t *p, int mode, int fps, int pending, uint64_t now,
                                uint64_t wait, uint32_t ticks, bool key) {
-    if (mode < LAB_ADAPT || fps < 1 || fps > 240) return 0;
+    if (mode < LAB_ADAPT || mode >= LAB_RUST || fps < 1 || fps > 240) return 0;
     int period = 1000000 / fps;
     int limit = mode == LAB_LOW ? 3 : mode == LAB_SMOOTH ? 10 : 6;
     if (pending >= limit && wait > (uint64_t)period * limit) p->backlog++;
@@ -86,7 +96,7 @@ typedef struct {
     uint64_t elapsed, bytes, p95sum, rttsum;
     int width, height, fps;
     uint64_t submitted, submit_us;
-    int target_kbps, audio_mode;
+    int target_kbps, audio_mode, test_count;
     char codec[24];
     bool sweep, motion_incomplete;
     float low;
@@ -121,10 +131,13 @@ static inline bool lab_finished(const lab_result_t *r, int duration) {
 static inline int lab_next_engine(int mode, bool complete, bool stopped) {
     return !stopped && complete && mode >= 0 && mode+1 < LAB_MODE_COUNT ? mode+1 : -1;
 }
+static inline int lab_result_count(const lab_result_t *runs) {
+    return runs[0].test_count==LAB_C_COUNT ? LAB_C_COUNT : LAB_MODE_COUNT;
+}
 typedef enum { LAB_VALID, LAB_MISSING, LAB_MOTION_STOPPED, LAB_CHANGED } lab_validity_t;
 static inline lab_validity_t lab_validity(const lab_result_t runs[LAB_MODE_COUNT]) {
     const lab_result_t *first=&runs[0];
-    for (int i=0;i<LAB_MODE_COUNT;i++) {
+    for (int i=0;i<lab_result_count(runs);i++) {
         const lab_result_t *r=&runs[i];
         if (!r->elapsed || !r->submitted || !r->received || !r->seconds ||
             r->fps<=0 || r->width<=0 || r->height<=0 || !r->codec[0] || r->target_kbps<=0) return LAB_MISSING;
@@ -137,7 +150,7 @@ static inline lab_validity_t lab_validity(const lab_result_t runs[LAB_MODE_COUNT
 }
 static inline int lab_best(const lab_result_t runs[LAB_MODE_COUNT]) {
     int best=-1;
-    for (int i=0; i<LAB_MODE_COUNT; i++) {
+    for (int i=0; i<lab_result_count(runs); i++) {
         if (!runs[i].elapsed || !runs[i].submitted) continue;
         if (best<0 || lab_index(&runs[i])>lab_index(&runs[best])) best=i;
     }
@@ -146,7 +159,7 @@ static inline int lab_best(const lab_result_t runs[LAB_MODE_COUNT]) {
 static inline void lab_recommendation(char *buf,size_t n,const lab_result_t runs[LAB_MODE_COUNT],int best) {
     const lab_result_t *r=&runs[best];
     unsigned ties=0;
-    for(int i=0;i<LAB_MODE_COUNT;i++) if(lab_index(&runs[i])>=lab_index(r)-1) ++ties;
+    for(int i=0;i<lab_result_count(runs);i++) if(lab_index(&runs[i])>=lab_index(r)-1) ++ties;
     snprintf(buf,n,"%s %s   |   %dx%d / %d FPS   |   %s   |   %.1f Mbps target   |   %s audio\n"
             "%s   %.1f FPS submitted, %.2f ms mean submit time. Keep the tested codec and audio.",
             ties>1 ? "Similar results" : "Best tested video mode",lab_engine_name(best),r->width,r->height,r->fps,

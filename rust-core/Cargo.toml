@@ -1,0 +1,22 @@
+[package]
+name = "moonlight-lab-dual"
+version = "3.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+moonlight-common = { path = "upstream", default-features = false, features = ["tokio", "crypto-rustcrypto"] }
+tokio = { version = "1.54.2", features = ["rt", "net", "time", "macros", "sync"] }
+num-traits = "0.2.19"
+
+[dev-dependencies]
+rusty_enet = "0.4.1"
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 8

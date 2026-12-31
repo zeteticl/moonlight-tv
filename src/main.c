@@ -1,5 +1,10 @@
 #include "app.h"
 #include "app_launch.h"
+#ifdef ML_DUAL_CORE
+#include <string.h>
+#include <stdio.h>
+extern int rust_offline_check(void);
+#endif
 #include "util/path.h"
 #include "logging.h"
 
@@ -24,6 +29,14 @@ int main(int argc, char *argv[]) {
     struct rlimit rlim = {0, 0};
     setrlimit(RLIMIT_CORE, &rlim);
 #endif
+#endif
+#ifdef ML_DUAL_CORE
+    // This diagnostic never opens the window, configuration or a host connection.
+    if (argc == 2 && strcmp(argv[1], "--lab-core-check") == 0) {
+        int result = rust_offline_check();
+        if (!result) puts("PASS Dual Core ABI and 9 offline network cases");
+        return result;
+    }
 #endif
     app_t app;
     int ret = app_init(&app, settings_load, argc, argv);

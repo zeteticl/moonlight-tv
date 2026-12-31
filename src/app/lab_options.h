@@ -8,6 +8,7 @@ typedef struct lab_options_t {
     bool sweep_reverse;
     int sweep_strength, sweep_period;
     int engine;
+    bool rust_test, rust_diagnostics;
     bool adaptive_rate;
     int floor_mbps;
     int cap_mbps;

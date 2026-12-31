@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.19)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 option(MOONLIGHT_LAB_IN_PLACE "Replace the original webOS client and reuse its configuration" OFF)
-set(MOONLIGHT_VERSION "2.1.1")
+set(MOONLIGHT_VERSION "3.0.0")
+set(MOONLIGHT_RUST_ARCHIVE "" CACHE FILEPATH "ARM static library from rust-core (enables Dual Core)")
 if (MOONLIGHT_LAB_IN_PLACE)
     set(MOONLIGHT_LAB_TITLE "Moonlight Lab Main")
 else ()
@@ -247,6 +248,23 @@ if (MOONLIGHT_LIMIT_IDR_RETRIES)
     target_compile_definitions(moonlight-lib PRIVATE ML_LAB_IDR)
 endif ()
 target_link_libraries(moonlight PRIVATE moonlight-lib)
+if(MOONLIGHT_RUST_ARCHIVE)
+    if(NOT EXISTS "${MOONLIGHT_RUST_ARCHIVE}" OR NOT TARGET_WEBOS)
+        message(FATAL_ERROR "Dual Core requires the native webOS ARM Rust archive")
+    endif()
+    target_compile_definitions(moonlight-lib PUBLIC ML_DUAL_CORE=1)
+    target_sources(moonlight-lib PRIVATE src/app/stream/rust_engine.c)
+    target_sources(moonlight PRIVATE rust-core/webos_auxv.c)
+    target_link_libraries(moonlight-lib PUBLIC "${MOONLIGHT_RUST_ARCHIVE}" dl pthread rt m)
+    foreach(fn getauxval LiGetEstimatedRttInfo LiGetHostFeatureFlags LiRequestIdrFrame
+               LiGetPendingAudioDuration LiGetPendingVideoFrames LiSendMouseMoveEvent
+               LiSendMousePositionEvent LiSendMouseButtonEvent LiSendKeyboardEvent LiSendUtf8TextEvent
+               LiSendScrollEvent LiSendHScrollEvent LiSendHighResScrollEvent LiSendHighResHScrollEvent
+               LiSendTouchEvent LiSendMultiControllerEvent LiSendControllerArrivalEvent
+               LiSendControllerMotionEvent LiSendControllerTouchEvent)
+        target_link_options(moonlight PRIVATE "-Wl,--wrap=${fn}")
+    endforeach()
+endif()
 
 target_compile_lint(moonlight-lib)
 

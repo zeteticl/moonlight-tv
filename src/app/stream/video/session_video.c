@@ -1,6 +1,9 @@
 #include "session_video.h"
 #include "idr_retry.h"
 #include "lab_log.h"
+#ifdef ML_DUAL_CORE
+#include "stream/rust_engine.h"
+#endif
 
 #include <stddef.h>
 
@@ -182,6 +185,11 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
     result = (lab_result_t){.width=width, .height=height, .fps=redrawRate};
     result.target_kbps=session->config.stream.bitrate;
     result.audio_mode=session->lab.audio_queue;
+    result.test_count=lab_test_count(session->lab.rust_test);
+    if (session->lab.engine>=LAB_RUST) {
+        vdec_stream_info.width=width;
+        vdec_stream_info.height=height;
+    }
     result.sweep=session->lab.sweep_left || session->lab.sweep_right;
     snprintf(result.codec,sizeof(result.codec),"%s",vdec_stream_info.format);
     timeline_count = 0;
@@ -321,6 +329,22 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
 #ifdef ML_LAB_IDR
         metrics.retries = ml_lab_requests();
 #endif
+#ifdef ML_DUAL_CORE
+        if (session->lab.engine>=LAB_RUST) {
+            metrics.retries=ml_rs_stat(RS_IDR);
+            if (session->lab.rust_diagnostics && (lab_log.bench || lab_log.history)) {
+                metrics.rust_details=true;
+                metrics.packets=ml_rs_stat(RS_PACKETS);
+                metrics.seq_gaps=ml_rs_stat(RS_SEQ_GAPS);
+                metrics.late=ml_rs_stat(RS_LATE);
+                metrics.fec=ml_rs_stat(RS_FEC);
+                metrics.assembly_max=ml_rs_stat(RS_ASSEMBLY_MAX);
+                metrics.queue_full=ml_rs_stat(RS_OVERFLOW);
+                metrics.video_skipped=ml_rs_stat(RS_SKIPPED);
+                metrics.audio_skipped=ml_rs_stat(RS_AUDIO_LOST);
+            }
+        }
+#endif
         vdec_stat_submit(&vdec_temp_stats, ticksms);
         metrics = (lab_window_t){0};
 
@@ -446,7 +470,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
             result.motion_incomplete=result.sweep && (!SDL_AtomicGet(&session->sweep_sent) ||
                                                       SDL_AtomicGet(&session->sweep_cancelled));
             comparisons[l->engine]=result;
-            report_pending=l->engine==LAB_MODE_COUNT-1;
+            report_pending=l->engine==result.test_count-1;
             SDL_AtomicUnlock(&previous_lock);
             SDL_AtomicSet(&session->round_done,1);
         }
@@ -502,7 +526,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
                 snprintf(extra,sizeof(extra),"\nCPU %s   RSS %s\nZone 0 %s   CPU0 %s", c,r,t,m);
             }
             if (l->auto_test) {
-                snprintf(rate,sizeof(rate),"\nTest %d/%d   %s   %u/%d s", l->engine+1,LAB_MODE_COUNT,
+                snprintf(rate,sizeof(rate),"\nTest %d/%d   %s   %u/%d s", l->engine+1,result.test_count,
                          warmup ? "Warm-up" : "Measuring",(unsigned)(result.elapsed/1000),l->test_seconds);
             } else if (l->adaptive_rate) {
                 int state = SDL_AtomicGet(&session->abr_state);

@@ -3,6 +3,9 @@
 #include "lab_options.h"
 #include "stream/video/lab_policy.h"
 
+#ifdef ML_DUAL_CORE
+#include "rust_replay.h"
+#endif
 #define CHOICE(title,field,...) do { \
     static const pref_dropdown_int_entry_t list[] = { __VA_ARGS__ }; \
     pref_title_label(v,title); \
@@ -21,9 +24,21 @@
     };
 
 START(engines)
+#ifdef ML_DUAL_CORE
+    CHOICE("Streaming core and video mode",engine,
+           {"C - Direct",0},{"C - Queued",1},{"C - Adaptive",2},{"C - Low delay",3},{"C - Smooth",4},
+           {"Rust Standard",5},{"Rust Low Delay",6},{"Rust Adaptive",7},{"Rust Recovery",8});
+    NOTE("Rust is experimental. Use Sunshine or Apollo. For NVIDIA GameStream or a failed connection, select C - Direct.");
+    NOTE("Rust Standard queues up to 4 frames. Low Delay queues 2 and requests a new keyframe if video falls behind.");
+    NOTE("Rust Adaptive varies pacing up to 3.5 ms. Recovery allows 4.5 ms and requests a keyframe after a frame gap.");
+    NOTE("With the retry limit on, Recovery waits 200 ms between keyframe requests. Other Rust modes wait 300 ms.");
+    CHECK("Log Rust queue and recovery details",rust_diagnostics);
+    NOTE("Also enable Stream logging or Bitrate history in Moonlight Lab. Includes queue overflows and skipped frames.");
+#else
     CHOICE("Common C video mode",engine,{"Direct",0},{"Queued",1},{"Adaptive",2},{"Low delay",3},{"Smooth",4});
+#endif
     NOTE("For a controlled test, set Menus & Profiles to Manual. Changes apply at the next connection.");
-    NOTE("Direct feeds video on arrival. Queued moves decoding work to a separate thread.");
+    NOTE("Common C modes only. Direct feeds video on arrival. Queued moves decoding work to a separate thread.");
     NOTE("Adaptive waits up to 2 ms for early frames. Smooth allows 5 ms. Low delay skips the wait and clears sustained backlogs sooner.");
     CHOICE("Audio delivery",audio_queue,{"Direct",0},{"Queued",1},{"Trim above 45 ms",2});
     NOTE("Trim skips queued audio when it falls behind. You may hear gaps.");
@@ -40,7 +55,13 @@ END(engines)
 
 START(auto_test)
     CHECK("Run once on the next stream",auto_test);
-    NOTE("Start a game on the paired PC. Lab tests all five Common C modes, reconnecting to the same game four times. The picture and controls pause between runs.");
+#ifdef ML_DUAL_CORE
+    CHECK("Include four Rust modes",rust_test);
+    NOTE("Start a game on the paired PC. Test 5 Common C modes, then 4 Rust modes if enabled. NVIDIA GameStream only runs C.");
+    NOTE("Lab reconnects to the same game between modes. Video and controls pause during each reconnect.");
+#else
+    NOTE("Start a game on the paired PC. Lab tests five Common C modes. Video and controls pause during each reconnect.");
+#endif
     CHOICE("Measure each mode for",test_seconds,{"15 seconds",15},{"30 seconds",30},{"60 seconds",60},{"120 seconds",120});
     CHECK("Left stick - move side to side",sweep_left);
     CHECK("Right stick - turn side to side",sweep_right);
@@ -57,10 +78,15 @@ START(auto_test)
         lab_test_report(i,summary,sizeof(summary));
         pref_desc_label(v,summary,true);
     }
+#ifndef ML_DUAL_CORE
     pref_desc_label(v,"Rust - Skipped. This build has no webOS Rust core.",true);
+#endif
     pref_desc_label(v,"WebRTC - Skipped. Requires a PC relay and a compatible client.",true);
     NOTE("Score = 100 x submitted FPS / target FPS (up to 1) x received frame share / (1 + mean submit time / frame budget). Higher is better.");
     NOTE("P95 is the mean of each sample's 95th percentile arrival interval. Submit includes queue and player feed. Screen delay is excluded.");
+#ifdef ML_DUAL_CORE
+    replay_controls(v);
+#endif
 END(auto_test)
 
 START(recover)
@@ -88,7 +114,7 @@ START(monitor)
     NOTE("Feed measures time inside the player call. It excludes time to display. Frame gaps can occur during recovery.");
     NOTE("Enable App CPU and memory in Moonlight Lab for process load, memory change and available sensors. Zone 0 may measure a different component.");
     CHECK("Quick video mode in the stream menu",quick);
-    NOTE("Cycle the mode for your next connection. This selects Manual and leaves the current stream unchanged.");
+    NOTE("Cycle video modes for your next connection. This selects Manual and leaves the current stream unchanged.");
     pref_title_label(v,"Last logged connection");
     char report[512];
     lab_log_report(report,sizeof(report));

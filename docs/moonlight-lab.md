@@ -4,12 +4,34 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 2.1.1 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 2.1.1 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.0.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.0.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Dual Core 3.0.0
+
+Choose **Settings → Menus & Profiles → Streaming preset → Manual**, then **Stream Engines → Streaming core and video mode**. Close Settings to save. Reconnect to apply. Existing Common C selections retain their IDs. The Action, Balanced, Cinema and Auto presets select Common C modes.
+
+The in-place Dual Core build includes five Common C modes (Direct, Queued, Adaptive, Low delay and Smooth) and four experimental Rust modes. For a Sunshine-compatible host, try Rust Standard first. If the connection fails, select **C - Direct** and reconnect. Use Common C for NVIDIA GameStream. Rust uses the same paired PC and does not need another account. Do not unpair to change engines.
+
+| Rust mode | Maximum queued frames | When to try it |
+| --- | ---: | --- |
+| Standard | 4 | Establish a baseline without intentional pacing. |
+| Low Delay | 2 | Prioritize input response. A dependent frame waiting over two frame periods causes a refresh. |
+| Adaptive | 5 | If arrivals are uneven, allow up to 3.5 ms of pacing. Discard stale chains after four frame periods. |
+| Recovery | 8 | Try after bursts of missing frames. Allow up to 4.5 ms of pacing and request a keyframe after a gap in dependent frames. The stale threshold is seven frame periods. |
+
+Queue limits are capacity, not a target delay. An overflowing video queue invalidates dependent frames until a keyframe. With retry limiting on, Rust Recovery spaces keyframe requests by at least 200 ms and the other Rust modes by 300 ms. The same TV player handles decoding in both cores. A mode cannot guarantee a faster display or a higher bitrate.
+
+### Comparing modes
+
+- **Settings → Auto Test → Run offline network test** passes 120 simulated frames per case through the Rust packetizer and receiver. Cases cover clean delivery, 1%, 3% and 5% packet removal, 5 and 20 ms jitter, reordering, and gaps of 3 or 18 frames. The receiver can rebuild missing data using forward error correction. This test uses no game, real network or TV decoder.
+- For a live test, enable **Run once on the next stream** and **Include four Rust modes**. Start a game on a paired PC. The client reconnects to the same game between modes, skips three warm-up samples per run and keeps the starting bitrate fixed. Disabling Rust or using NVIDIA GameStream selects five C modes. WebRTC still requires a relay and is skipped.
+- Leave both stick options off unless the game is in a safe offline scene. The optional sweeps send real controller input. Opening the menu, using the controller or losing focus cancels movement. View-only blocks it. Disconnect stops testing and leaves the game running on the host.
+- Review the results before applying a mode. The score uses submitted FPS, frame gaps and submission time. It excludes panel delay and perceived sharpness. A recommendation needs comparable complete runs. It does not switch the active engine without your choice.
 
 ## Navigation and touch
 
@@ -36,7 +58,7 @@ Close Settings to save. Reopen Settings to apply menu changes. Streaming options
 | Bitrate history | Off | Record video bytes, Mbps, frame-number gaps, decoder pauses and keyframe requests. |
 | App CPU and memory | Off | Record Lab process CPU, resident memory and available TV sensors. More than one fully occupied CPU core can yield a value above 100%. |
 
-## Additional settings in 1.0.0
+## Earlier settings in 1.0.0
 
 The following switches default to off. The eight switches under Moonlight Lab retain their positions.
 
@@ -61,7 +83,8 @@ Logging is local and opt-in. The log contains numeric diagnostics with relative 
 
 The video thread queues up to 16 samples. The session worker flushes on the first sample, every five buffered samples, on bitrate alerts, gaps or decoder pauses recorded by Bitrate history, and at normal shutdown. A crash can lose unflushed samples. Queue overflow skips log samples without waiting. A failed write stops logging for that connection and the summary warns that the log is incomplete.
 
-- `ML_SAMPLE_V1` groups the following records by connection number, mode (0 Direct, 1 Queued, 2 Adaptive, 3 Low delay, 4 Smooth), sequence and elapsed milliseconds. Elapsed time restarts per connection. The cumulative `skipped` counter counts missing log samples. `ML_END_V1` records totals for the connection including samples since rotated out.
+- `ML_SAMPLE_V1` groups the following records by connection number, mode (0 Direct, 1 Queued, 2 Adaptive, 3 Low delay, 4 Smooth, 5 Rust Standard, 6 Rust Low Delay, 7 Rust Adaptive, 8 Rust Recovery), sequence and elapsed milliseconds. Elapsed time restarts per connection. The cumulative `skipped` counter counts missing log samples. `ML_END_V1` records totals for the connection including samples since rotated out.
+- `ML_RUST_V1` requires **Stream Engines → Log Rust queue and recovery details** and either **Stream logging** or **Bitrate history**. `assembly_max_us` is the longest time from first packet to completed frame in the sampling window. The other fields are cumulative per connection. Compare successive samples to find increases in full queues, video skips, audio queue overflows, keyframe requests, video packets, sequence gaps, late or repeated packets, and repaired data shards. A late packet can fill a previous sequence gap. Sequence gaps alone do not establish permanent loss.
 - `ML_DROP_V1` flags a fall of at least 30% between two consecutive measured windows when the first was at least 2 Mbps. For example, 24 to 16.8 Mbps qualifies. Warm-up and skipped windows break the comparison. This is a diagnostic threshold. A quiet scene alone can lower bitrate.
 - `ML_SENSOR_V1` records thermal zone 0 in degrees Celsius and CPU 0 frequency in MHz where accessible. Missing values use -1. These and the process figures are the most recent worker readings, so they may lag the video by a sample or more. Zone 0 may monitor another component. Correlation with a drop cannot establish thermal throttling.
 
@@ -85,18 +108,39 @@ The launcher reserves the sidebar's full travel distance when sizing the host ca
 
 Use a Linux webOS ARM Buildroot SDK, CMake, gettext and `ares-package` with ARM support. The Lab package was built in Release mode with GCC 12.2.0 and CMake 3.28.3. Point `TOOLCHAIN_FILE` at the SDK's `share/buildroot/toolchainfile.cmake`. Keep `MOONLIGHT_LIMIT_IDR_RETRIES` enabled at compile time so the runtime switch is available.
 
+The build commands below without an archive create a C-only client. To enable Dual Core, prepare the pinned [moonlight-common-rust source](https://github.com/MrCreativ3001/moonlight-common-rust/tree/daa629f05f7e29e195179e0dd43002ce04907af0) in a clean checkout. Use Python 3.12 or later and a Rust toolchain with the ARMv7 Linux soft-float ABI target. The reference build used rustc 1.101.0. Set `TOOLCHAIN_DIR` to the relocated ARM webOS SDK. The preparation script verifies the SHA-256 of the source, then applies the port, frame lifetime, timing and counter fixes. It refuses to overwrite a prepared tree.
+
+```sh
+git submodule update --init --recursive
+rev=daa629f05f7e29e195179e0dd43002ce04907af0
+curl -fL "https://codeload.github.com/MrCreativ3001/moonlight-common-rust/tar.gz/$rev" -o "moonlight-rust-$rev.tar.gz"
+python3.12 rust-core/prepare.py "moonlight-rust-$rev.tar.gz"
+rustup target add armv7-unknown-linux-gnueabi
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER="$TOOLCHAIN_DIR/bin/arm-webos-linux-gnueabi-gcc"
+export TOOLCHAIN_FILE="$TOOLCHAIN_DIR/share/buildroot/toolchainfile.cmake"
+export CARGO_TARGET_DIR="$PWD/rust-core/target"
+cargo test --manifest-path rust-core/Cargo.toml --lib --release --locked
+cargo build --manifest-path rust-core/Cargo.toml --release --locked --target armv7-unknown-linux-gnueabi
+archive="$CARGO_TARGET_DIR/armv7-unknown-linux-gnueabi/release/libmoonlight_lab_dual.a"
+CMAKE_BINARY_DIR=build/webos-dual ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON -DMOONLIGHT_RUST_ARCHIVE="$archive"
+```
+
+The last command builds the in-place package. Set `MOONLIGHT_LAB_IN_PLACE=OFF` for a separate app. The linked executable supports `--lab-core-check` with the package libraries on the search path. It checks the C and Rust structure sizes and runs all nine offline cases before reading any settings. The Rust integration test connects to a synthetic loopback host, exercises rejection and reconnection, negotiates non-default ports and receives synthetic video and audio. It does not launch a PC game or test hardware playback.
+
+### Common C only
+
 ```sh
 git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_2.1.1_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.0.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_2.1.1_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.0.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests
@@ -124,6 +168,6 @@ The base of this work is [mariotaku/moonlight-tv at e2086645](https://github.com
 
 ## Engine boundaries
 
-The client still uses moonlight-common-c for GameStream, SS4S for the decoder and audio backends, and SDL with LVGL for the UI. The direct and queued modes use a single protocol core. They do not switch pairing stores or codecs. The optional decoder list depends on the libraries available on each TV.
+The paired PC, launch and resume requests, configuration and application lifecycle stay with the existing C client. Each new session uses one protocol core. For modes 5 through 8 the native Rust core owns RTSP, UDP video and audio, ENet control, packet reconstruction and input. The C adapter passes completed units to SS4S. SDL and LVGL still handle the UI. Rust sessions do not reuse Common C HDR metadata. Verify codec support, HDR, physical controller behavior and audio on the target host and TV.
 
-[Hotaru #54](https://github.com/renjfk/hotaru-webos/pull/54) is a PlayStation Remote Play migration. Its session boundary is useful as a design reference. It cannot replace the PC streaming protocol. [moonlight-common-rust](https://github.com/MrCreativ3001/moonlight-common-rust) is a separate protocol candidate. A future adapter needs an ARM build, standalone pairing tests, video recovery and input parity before it can be offered. [Moonlight Web Stream](https://github.com/MrCreativ3001/moonlight-web-stream) requires a web service. Neither candidate is linked by this build.
+[Hotaru #54](https://github.com/renjfk/hotaru-webos/pull/54) is a PlayStation Remote Play migration and provided a design reference for separating the session layers. [Moonlight Web Stream](https://github.com/MrCreativ3001/moonlight-web-stream) requires a separate service and is not linked.

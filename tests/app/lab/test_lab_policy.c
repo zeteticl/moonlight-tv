@@ -18,7 +18,7 @@ int main(void) {
         CHECK(!lab_sweep(14000,15,true,true,75,1000,false).right);
     }
     lab_policy_t p={.last_submit=100000};
-    int expect[]={0,0,2,0,5};
+    int expect[LAB_MODE_COUNT]={0,0,2,0,5};
     for(int i=0;i<LAB_MODE_COUNT;i++) {
         CHECK(lab_schedule(&p,i,60,0,110000,150,9000,false)==expect[i]);
         CHECK(lab_schedule(&p,i,60,1,110000,150,9000,false)==0);
@@ -91,7 +91,14 @@ int main(void) {
     CHECK(menu_p95(reports)==94 && menu_winner(reports,4)==0);
     reports[1]=reports[0]; CHECK(menu_winner(reports,4)==-2);
     reports[2].missing=1; CHECK(menu_winner(reports,4)==-1);
-    CHECK(lab_next_engine(LAB_SMOOTH,true,false)==-1);
+    CHECK(lab_next_engine(LAB_MODE_COUNT-1,true,false)==-1);
+#ifdef ML_DUAL_CORE
+    CHECK(lab_next_engine(LAB_SMOOTH,true,false)==LAB_RUST);
+    CHECK(lab_test_count(true)==9 && lab_test_count(false)==5);
+    CHECK(strcmp(lab_engine_name(8),"Rust Recovery")==0);
+    suite[0].test_count=LAB_C_COUNT;
+    CHECK(lab_result_count(suite)==5 && lab_best(suite)<LAB_RUST);
+#endif
     CHECK(lab_index(&suite[4])<lab_index(&suite[1]));
     lab_slot_t slots[LAB_SLOTS]={0};
     for(int i=1;i<=20;i++) lab_remember(slots,1,i,2);
@@ -107,6 +114,6 @@ int main(void) {
             CHECK(lab_pad_hit(b.x+b.size/2,b.y+b.size/2,w,h,scale,top)==i);
         }
     }
-    puts("PASS 5 modes / benchmark scoring and cancellation / refresh limit / rates / percentiles / presets / pad");
+    printf("PASS %d modes / benchmark scoring and cancellation / refresh limit / rates / percentiles / presets / pad\n", LAB_MODE_COUNT);
     return 0;
 }

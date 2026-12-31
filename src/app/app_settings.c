@@ -1,3 +1,4 @@
+#include "stream/video/lab_policy.h"
 #include "app_settings.h"
 #include "config.h"
 
@@ -91,6 +92,8 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->lab.sweep_period = 750;
     config->lab.test_seconds = 30;
     config->lab.engine = 0;
+    config->lab.rust_test = true;
+    config->lab.rust_diagnostics = false;
     config->lab.adaptive_rate = false;
     config->lab.floor_mbps = 5;
     config->lab.cap_mbps = 0;
@@ -213,6 +216,8 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "lab_sweep_reverse", config->lab.sweep_reverse);
     ini_write_int(fp, "lab_test_seconds", config->lab.test_seconds);
     ini_write_int(fp, "lab_engine", config->lab.engine);
+    ini_write_bool(fp, "lab_rust_test", config->lab.rust_test);
+    ini_write_bool(fp, "lab_rust_diagnostics", config->lab.rust_diagnostics);
     ini_write_bool(fp, "lab_adaptive_rate", config->lab.adaptive_rate);
     ini_write_int(fp, "lab_floor_mbps", config->lab.floor_mbps);
     ini_write_int(fp, "lab_cap_mbps", config->lab.cap_mbps);
@@ -477,7 +482,11 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         config->lab.test_seconds=(secs==15 || secs==60 || secs==120) ? secs : 30;
     } else if (INI_NAME_MATCH("lab_engine")) {
         set_int(&config->lab.engine, value);
-        if (config->lab.engine < 0 || config->lab.engine > 4) config->lab.engine = 0;
+        if (config->lab.engine < 0 || config->lab.engine >= LAB_MODE_COUNT) config->lab.engine = 0;
+    } else if (INI_NAME_MATCH("lab_rust_test")) {
+        config->lab.rust_test = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_rust_diagnostics")) {
+        config->lab.rust_diagnostics = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_adaptive_rate")) {
         config->lab.adaptive_rate = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_floor_mbps")) {

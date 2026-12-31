@@ -197,6 +197,12 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
 } while (0)
     APPEND("ML_SAMPLE_V1 run=%u mode=%d seq=%u elapsed_ms=%" PRIu64 " warmup=%d skipped=%u\n",
            summary->run, w->mode, s->seq, s->elapsed_ms, (int)w->warmup, s->skipped);
+    if (w->rust_details && (log->bench || log->history)) {
+        APPEND("ML_RUST_V1 assembly_max_us=%u queue_full=%u skipped_video=%u skipped_audio=%u idr=%u "
+               "packets=%u seq_gaps=%u late_or_repeat=%u fec_repaired=%u\n",
+               w->assembly_max,w->queue_full,w->video_skipped,w->audio_skipped,w->retries,
+               w->packets,w->seq_gaps,w->late,w->fec);
+    }
     // V1 counts every decode unit, including repeats that reached the decoder.
     if (log->bench) {
         APPEND("ML_BENCH_V1 duration_ms=%u total=%" PRIu64 " received=%u submitted=%u dropped=%u "

@@ -13,7 +13,7 @@ static inline void lab_content(lab_grid_t *g, lv_obj_t *view, bool *values[LAB_C
     };
     lab_grid_create(g, view, copy);
     lab_grid_add(g, view, 0, values[0], locstr("Keyframe retry limit"),
-                 locstr("Request immediately. Wait 200 ms before retrying during the same interruption."),
+                 locstr("Request immediately. Wait at least 200 ms before retrying during the same interruption."),
                  copy[4], copy[5]);
     lab_grid_add(g, view, 1, values[1], locstr("Decoder recovery"),
                  locstr("Skip an extra refresh if the first frame after a pause is already a keyframe."),
