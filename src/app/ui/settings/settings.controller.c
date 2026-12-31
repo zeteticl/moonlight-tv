@@ -19,7 +19,7 @@ typedef struct {
 } settings_entry_t;
 
 static const settings_entry_t entries[] = {
-        {MAT_SYMBOL_TUNE,            translatable("Basic Settings"), &settings_pane_basic_cls},
+        {MAT_SYMBOL_TUNE,            translatable("Stream"),         &settings_pane_basic_cls},
         {MAT_SYMBOL_DESKTOP_WINDOWS, translatable("Host Settings"),  &settings_pane_host_cls},
         {MAT_SYMBOL_SPORTS_ESPORTS,  translatable("Input Settings"), &settings_pane_input_cls},
         {MAT_SYMBOL_VOLUME_UP,       translatable("Audio Settings"), &settings_pane_audio_cls},
@@ -528,11 +528,7 @@ static void on_tab_content_key(lv_event_t *e) {
 }
 
 static bool detail_item_needs_lrkey(lv_obj_t *obj) {
-    if (lv_obj_has_class(obj, &lv_slider_class)) {
-        return true;
-    } else {
-        return false;
-    }
+    return lv_obj_has_class(obj, &lv_slider_class) || lv_obj_has_class(obj, &lv_btnmatrix_class);
 }
 
 static void detail_defocus(settings_controller_t *controller, lv_event_t *e) {

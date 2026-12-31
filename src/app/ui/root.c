@@ -361,6 +361,7 @@ static void lab_result_clicked(lv_event_t *event) {
         app_configuration->lab.auto_test=true;
     } else if (choice==1 && mode>=0 && mode<LAB_MODE_COUNT) {
         app_configuration->lab.engine=mode;
+        app_configuration->lab.recommended=false;
         app_configuration->lab.profile=0;
         if (!settings_save(app_configuration)) {
             static const char *buttons[]={"OK",""};

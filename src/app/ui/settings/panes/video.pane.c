@@ -92,16 +92,17 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
 
     pref_checkbox(view, locstr("Show performance stats at stream start"), &app_configuration->lab.pin_stats, false);
     pref_desc_label(view, locstr("Use the pin in the stream menu to hide stats for that session."), false);
-    pref_header(view, locstr("Video Settings"));
+    pref_header(view, "Codec");
+    pref_desc_label(view, "These options apply to Stream > Preset > Custom. Balanced and High quality use H.265 when available, with H.264 as a fallback. All three presets use SDR.", false);
 
-    lv_obj_t *hevc_checkbox = pref_checkbox(view, locstr("Use H265 when possible"), &app_configuration->hevc, false);
+    lv_obj_t *hevc_checkbox = pref_checkbox(view, "Use H.265 when possible", &app_configuration->hevc, false);
     lv_obj_t *hevc_hint = pref_desc_label(view, NULL, false);
     if (app->ss4s.video_cap.codecs & SS4S_VIDEO_H265) {
         lv_obj_clear_state(hevc_checkbox, LV_STATE_DISABLED);
-        lv_label_set_text(hevc_hint, locstr("H265 usually has better graphics, and supports HDR."));
+        lv_label_set_text(hevc_hint, "Try H.265 for better detail at the same bitrate.");
     } else {
         lv_obj_add_state(hevc_checkbox, LV_STATE_DISABLED);
-        lv_label_set_text_fmt(hevc_hint, locstr("%s decoder doesn't support H265 codec."),
+        lv_label_set_text_fmt(hevc_hint, "%s cannot decode H.265.",
                               SS4S_ModuleInfoGetName(app->ss4s.selection.video_module));
     }
 
@@ -110,8 +111,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_t *av1_hint = pref_desc_label(view, NULL, false);
     if (app->ss4s.video_cap.codecs & SS4S_VIDEO_AV1) {
         lv_obj_clear_state(av1_checkbox, LV_STATE_DISABLED);
-        lv_label_set_text(av1_hint, locstr("AV1 usually has better graphics, and supports HDR. "
-                                           "However, it might be much slower than H265 or H264."));
+        lv_label_set_text(av1_hint, "If AV1 playback stutters, turn it off and try H.265 or H.264.");
     } else {
         lv_obj_add_state(av1_checkbox, LV_STATE_DISABLED);
         lv_label_set_text_fmt(av1_hint, locstr("%s decoder doesn't support AV1 codec."),
@@ -162,7 +162,7 @@ static void hdr_state_update(video_pane_t *controller) {
                               SS4S_ModuleInfoGetName(app->ss4s.selection.video_module));
     } else if (!app_configuration->hevc && !app_configuration->av1) {
         lv_obj_add_state(controller->hdr_checkbox, LV_STATE_DISABLED);
-        lv_label_set_text(controller->hdr_hint, locstr("H265 or AV1 is required to use HDR."));
+        lv_label_set_text(controller->hdr_hint, "Enable H.265 or AV1 to use HDR.");
     } else {
         lv_obj_clear_state(controller->hdr_checkbox, LV_STATE_DISABLED);
         lv_label_set_text(controller->hdr_hint, locstr("HDR is only supported on certain games and "

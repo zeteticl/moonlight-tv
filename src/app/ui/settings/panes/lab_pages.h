@@ -62,11 +62,29 @@ static void lab_summary_picker(lv_obj_t *v,bool tests) {
     lv_obj_add_event_cb(dd,lab_summary_group,LV_EVENT_VALUE_CHANGED,label);
 }
 
+static void lab_engine_controls(lv_obj_t *view) {
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(view); ++i) {
+        lv_obj_t *control = lv_obj_get_child(view, i);
+        if (!lv_obj_has_flag(control, LV_OBJ_FLAG_USER_2)) continue;
+        if (app_configuration->lab.recommended) lv_obj_add_state(control, LV_STATE_DISABLED);
+        else lv_obj_clear_state(control, LV_STATE_DISABLED);
+    }
+}
+
+static void lab_connection_changed(lv_event_t *e) {
+    lab_engine_controls(lv_obj_get_parent(lv_event_get_target(e)));
+}
+
 START(engines)
+    lv_obj_t *recommended = CHECK("Use recommended connection",recommended);
+    lv_obj_add_event_cb(recommended,lab_connection_changed,LV_EVENT_VALUE_CHANGED,NULL);
+    NOTE("Use C - Low delay, 60 FPS guard and Matched bitrate for normal play. Turn off to use your saved mode, guard, budget and engine profile.");
+    NOTE("Auto Test uses the saved controls below. Turn off the recommendation to edit them.");
 #ifdef ML_DUAL_CORE
     CHOICE("Streaming core and video mode",engine,
            {"C - Direct",0},{"C - Queued",1},{"C - Adaptive",2},{"C - Low delay",3},{"C - Smooth",4},
            {"Rust Standard",5},{"Rust Low Delay",6},{"Rust Adaptive",7},{"Rust Recovery",8});
+    lv_obj_add_flag(lv_obj_get_child(v,-1),LV_OBJ_FLAG_USER_2);
     NOTE("Rust is experimental. Use Sunshine or Apollo. For NVIDIA GameStream or a failed connection, select C - Direct.");
     NOTE("Rust Standard holds 4 jobs in its decoder queue. Low Delay holds 2 and requests a fresh frame if it falls behind.");
     NOTE("Rust Adaptive varies pacing up to 3.5 ms. Recovery allows 4.5 ms and can request a keyframe early when multiple frames remain incomplete.");
@@ -75,13 +93,16 @@ START(engines)
     NOTE("Also enable Stream logging or Bitrate history in Moonlight Lab. Includes queue overflows and skipped frames.");
 #else
     CHOICE("Common C video mode",engine,{"Direct",0},{"Queued",1},{"Adaptive",2},{"Low delay",3},{"Smooth",4});
+    lv_obj_add_flag(lv_obj_get_child(v,-1),LV_OBJ_FLAG_USER_2);
 #endif
-    CHECK("60 FPS guard",guard_60);
+    lv_obj_add_flag(CHECK("60 FPS guard",guard_60),LV_OBJ_FLAG_USER_2);
     NOTE("At 60 FPS, skip extra frame copies when possible and limit pacing waits to 1 ms. Turn off to compare on the next stream.");
     NOTE("For a controlled test, set Menus & Profiles to Manual. Changes apply at the next connection.");
     NOTE("Common C modes only. Direct feeds video on arrival. Queued moves decoding work to a separate thread.");
     NOTE("Adaptive waits up to 2 ms for early frames. Smooth allows 5 ms. Low delay skips the wait and clears sustained backlogs sooner.");
     CHOICE("Video bitrate budget",rate_mode,{"Matched",0},{"Engine default",1},{"Fixed video",2},{"Auto by host",3});
+    lv_obj_add_flag(lv_obj_get_child(v,-1),LV_OBJ_FLAG_USER_2);
+    lab_engine_controls(v);
     NOTE("Matched reserves space for recovery. Fixed video requests the full target before network overhead. Actual Mbps varies with the scene.");
     NOTE("Auto uses Matched on Sunshine and the engine default on NVIDIA. The C default already matches. Auto Test uses Matched unless you select Fixed video.");
     CHOICE("Audio delivery",audio_queue,{"Direct",0},{"Queued",1},{"Trim above 45 ms",2},{"Auto",3});
@@ -128,7 +149,7 @@ START(auto_test)
     NOTE("Start a game on the paired PC. Lab tests five Common C modes. Video and controls pause during each reconnect.");
 #endif
     CHOICE("Next test",suite,{"Compare modes",0},{"Top two - 15 min each",1},{"Selected mode - 30 min",2});
-    NOTE("Top two requires a comparable test since launch. Selected mode uses Stream Engines, ignoring presets. Disconnect ends the test.");
+    NOTE("Top two needs a comparison since launch. Selected mode uses your saved engine. Disconnect ends the test.");
     CHOICE("Comparison time per mode",test_seconds,{"Quick - 15 seconds",15},{"30 seconds",30},{"Standard - 60 seconds",60},{"120 seconds",120},{"Extended - 180 seconds",180});
     CHECK("Save test summaries on this TV",save_scores);
     NOTE("Keep five summaries, newest first. No PC or game names. Turning this off stops new saves and keeps previous entries.");
@@ -139,7 +160,7 @@ START(auto_test)
     CHOICE("Change direction every",sweep_period,{"0.5 s",500},{"0.75 s",750},{"1 s",1000},{"1.5 s",1500});
     CHECK("Start by moving right",sweep_reverse);
     NOTE("Opening the menu, losing focus or using the controller stops automatic movement for all remaining runs. View-only blocks movement.");
-    NOTE("Use a repeating scene. Each run skips three warm-up samples. Adaptive bitrate and game presets pause during the test.");
+    NOTE("Use a repeating scene. Each run skips three warm-up samples. Adaptive bitrate and engine profiles pause during the test.");
     NOTE("The 1080p60 test retries once after 8 seconds without video during warm-up. Automatic stick movement disables this retry. Measured stalls stay in the results.");
     NOTE("Disconnect leaves the game running on the PC. Completed rows stay available until the next test or exit.");
     pref_header(v,"Live test results");
@@ -210,10 +231,11 @@ START(layout)
     CHECK("Compact game grid",compact);
     CHECK("Recent games first",recents);
     NOTE("Shows up to three recent games on each PC. Reopen the launcher for layout changes.");
-    CHOICE("Streaming preset",profile,{"Manual - use Stream Engines",0},{"Action - Low delay",1},{"Balanced - Adaptive",2},{"Cinema - Smooth",3},{"Auto - recall or use FPS",4});
-    CHOICE("Remember presets",remember,{"Off",0},{"Per PC",1},{"Per game on this PC",2});
-    NOTE("Play with a preset, then choose Auto to recall it. With no saved preset, Auto uses Balanced at 60 FPS or higher and Cinema below 60.");
-    NOTE("Recents and presets share 12 local entries. No game titles or PC addresses are stored in this list.");
+    CHOICE("Engine profile",profile,{"Manual - use Stream Engines",0},{"Action - Low delay",1},{"Balanced - Adaptive",2},{"Cinema - Smooth",3},{"Auto - recall or use FPS",4});
+    NOTE("To use an engine profile, turn off Use recommended connection in Stream Engines. Picture quality stays the same.");
+    CHOICE("Remember profiles",remember,{"Off",0},{"Per PC",1},{"Per game on this PC",2});
+    NOTE("Play with a profile, then choose Auto to recall it. With no saved profile, Auto uses Balanced at 60 FPS or higher and Cinema below 60.");
+    NOTE("Recents and profiles share 12 local entries. No game titles or PC addresses are stored in this list.");
 END(layout)
 
 #undef START

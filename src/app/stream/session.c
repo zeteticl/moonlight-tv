@@ -5,6 +5,7 @@
 #include "stream/session.h"
 #include "video/session_video.h"
 #include "app_settings.h"
+#include "stream_preset.h"
 
 #include "backend/pcmanager/priv.h"
 
@@ -40,6 +41,7 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
     session->app = app;
     session->lab = config->lab;
     lab_options_t *l = &session->lab;
+    ml_connection_apply(l);
     int profile = l->profile;
     if (profile == 4) {
         profile = l->remember ? lab_lookup(config->slots, lab_host_key(server->uuid),
@@ -299,11 +301,15 @@ void session_config_init(app_t *app, session_config_t *config, const SERVER_DATA
                          const CONFIGURATION *app_config) {
     config->stream = app_config->stream;
     bool compare_1080 = app_config->lab.auto_test && app_config->lab.compare_1080;
-    if (compare_1080) {
-        config->stream.width = 1920;
-        config->stream.height = 1080;
-        config->stream.fps = 60;
-        config->stream.bitrate = 20000;
+    SS4S_VideoCapabilities video_cap = app->ss4s.video_cap;
+    const ml_picture_t *picture = ml_picture(app_config->lab.stream_preset, compare_1080);
+    if (picture) {
+        ml_picture_t target = ml_limit_picture(*picture, video_cap.maxWidth, video_cap.maxHeight,
+                                               video_cap.maxFps, video_cap.maxBitrate);
+        config->stream.width = target.width;
+        config->stream.height = target.height;
+        config->stream.fps = target.fps;
+        config->stream.bitrate = target.kbps;
         config->stream.supportedVideoFormats = 0;
     }
     config->vmouse = app_config->virtual_mouse;
@@ -323,27 +329,25 @@ void session_config_init(app_t *app, session_config_t *config, const SERVER_DATA
         config->stick_deadzone = (uint8_t) app_config->stick_deadzone;
     }
 
-    SS4S_VideoCapabilities video_cap = app->ss4s.video_cap;
     SS4S_AudioCapabilities audio_cap = app->ss4s.audio_cap;
 
     if (config->stream.bitrate < 0) {
         config->stream.bitrate = settings_optimal_bitrate(&video_cap, config->stream.width, config->stream.height,
                                                           config->stream.fps);
     }
-    // Cap framerate to platform request
     if (video_cap.maxBitrate && config->stream.bitrate > video_cap.maxBitrate) {
         config->stream.bitrate = (int) video_cap.maxBitrate;
     }
     if (video_cap.codecs & SS4S_VIDEO_H264) {
         config->stream.supportedVideoFormats |= VIDEO_FORMAT_H264;
     }
-    if ((app_config->hevc || compare_1080) && video_cap.codecs & SS4S_VIDEO_H265) {
+    if ((picture ? picture->hevc : app_config->hevc) && video_cap.codecs & SS4S_VIDEO_H265) {
         config->stream.supportedVideoFormats |= VIDEO_FORMAT_H265;
-        if (!compare_1080 && app_config->hdr && video_cap.hdr) {
+        if (!picture && app_config->hdr && video_cap.hdr) {
             config->stream.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
         }
     }
-    if (!compare_1080 && app_config->av1 && video_cap.codecs & SS4S_VIDEO_AV1) {
+    if (!picture && app_config->av1 && video_cap.codecs & SS4S_VIDEO_AV1) {
         config->stream.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN8;
         if (app_config->hdr && video_cap.hdr) {
             config->stream.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
@@ -353,7 +357,7 @@ void session_config_init(app_t *app, session_config_t *config, const SERVER_DATA
     if (config->stream.supportedVideoFormats == 0) {
         config->stream.supportedVideoFormats = VIDEO_FORMAT_H264;
     }
-    if (!compare_1080 && video_cap.colorSpace & SS4S_VIDEO_CAP_COLORSPACE_BT2020 &&
+    if (!picture && video_cap.colorSpace & SS4S_VIDEO_CAP_COLORSPACE_BT2020 &&
         (config->stream.supportedVideoFormats & ~VIDEO_FORMAT_MASK_H264)) {
         config->stream.colorSpace = COLORSPACE_REC_2020;
     } else if (video_cap.colorSpace & SS4S_VIDEO_CAP_COLORSPACE_BT709) {

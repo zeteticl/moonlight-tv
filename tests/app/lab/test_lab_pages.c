@@ -35,6 +35,7 @@ int ml_rs_replay(uint32_t scenario,uint32_t out[4]){
 }
 #endif
 #include "lab_pages.h"
+#include "stream_picker.h"
 #include "ui/streaming/lab_results.h"
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;} } while(0)
 static void flush(lv_disp_drv_t *d,const lv_area_t *a,lv_color_t *b) {
@@ -70,6 +71,39 @@ int main(int argc,char **argv) {
     lv_obj_t *container=lv_obj_create(lv_scr_act());
     lv_obj_set_size(container,LV_PCT(64),LV_PCT(90));
     lv_obj_set_flex_flow(container,LV_FLEX_FLOW_COLUMN);
+    lv_obj_t *panel=pref_pane_container(container);
+    lv_obj_set_flex_flow(panel,LV_FLEX_FLOW_ROW_WRAP);
+    int chosen=ML_HIGH_QUALITY;
+    lv_obj_t *picker=stream_picker(panel,&chosen);
+    lv_obj_update_layout(panel);
+    CHECK(lv_btnmatrix_has_btn_ctrl(picker,chosen,LV_BTNMATRIX_CTRL_CHECKED));
+    const char *names[]={"720p60","Balanced","High quality","Custom"};
+    for (int i=0;i<ML_PRESET_COUNT;++i) {
+        CHECK(!strcmp(lv_btnmatrix_get_btn_text(picker,i),names[i]));
+        const lv_font_t *font=lv_obj_get_style_text_font(picker,LV_PART_ITEMS);
+        CHECK(lv_txt_get_width(names[i],strlen(names[i]),font,0,LV_TEXT_FLAG_NONE) <
+              lv_area_get_width(&((lv_btnmatrix_t *)picker)->button_areas[i]));
+    }
+    for(int n=0;n<100;n++) {
+        uint32_t key=n<50?LV_KEY_RIGHT:LV_KEY_LEFT;
+        int previous=chosen;
+        lv_event_send(picker,LV_EVENT_KEY,&key);
+        CHECK(chosen==previous);
+        lv_event_send(picker,LV_EVENT_RELEASED,NULL);
+        CHECK(chosen==(previous+(n<50?1:3))%4);
+        CHECK(lv_btnmatrix_has_btn_ctrl(picker,chosen,LV_BTNMATRIX_CTRL_CHECKED));
+        CHECK(!lv_btnmatrix_has_btn_ctrl(picker,previous,LV_BTNMATRIX_CTRL_CHECKED));
+    }
+    lv_obj_del(panel);
+    config.lab.recommended=true;
+    lv_obj_t *engines=engines_page(NULL,container);
+    lv_obj_t *toggle=lv_obj_get_child(engines,0);
+    lv_obj_t *mode=lv_obj_get_child(engines,4);
+    CHECK(lv_obj_has_class(mode,&lv_dropdown_class) && lv_obj_has_state(mode,LV_STATE_DISABLED));
+    lv_obj_clear_state(toggle,LV_STATE_CHECKED);
+    lv_event_send(toggle,LV_EVENT_CLICKED,NULL);
+    CHECK(!config.lab.recommended && !lv_obj_has_state(mode,LV_STATE_DISABLED));
+    lv_obj_del(engines);
     const lv_fragment_class_t *classes[]={&settings_pane_engines_cls,&settings_pane_recover_cls,
         &settings_pane_monitor_cls,&settings_pane_touch_cls,&settings_pane_layout_cls,&settings_pane_auto_test_cls};
     // Exceed the small list buffer midway, then edit the original input.

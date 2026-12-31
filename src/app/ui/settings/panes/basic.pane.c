@@ -4,6 +4,7 @@
 #include "pref_obj.h"
 #include "pref_fps.h"
 #include "pref_res.h"
+#include "stream_picker.h"
 #include "ui/settings/settings.controller.h"
 
 #include "util/i18n.h"
@@ -13,6 +14,7 @@ typedef struct {
     lv_fragment_t base;
     settings_controller_t *parent;
 
+    lv_obj_t *summary, *hint, *quality, *resolution, *fps;
     lv_obj_t *res_warning;
     lv_obj_t *bitrate_label;
     lv_obj_t *bitrate_slider;
@@ -43,6 +45,50 @@ static void pref_mark_restart_cb(lv_event_t *e);
 #endif
 
 static void update_bitrate_hint(basic_pane_t *pane);
+
+static void update_stream(basic_pane_t *pane) {
+    int id = app_configuration->lab.stream_preset;
+    const ml_picture_t *p = ml_picture(id, false);
+    lv_obj_t *manual[] = {pane->quality, pane->resolution, pane->fps,
+                          pane->bitrate_label, pane->bitrate_slider};
+    for (unsigned i = 0; i < sizeof(manual) / sizeof(*manual); i++) {
+        if (p) lv_obj_add_flag(manual[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(manual[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_add_flag(pane->res_warning, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(pane->bitrate_warning, LV_OBJ_FLAG_HIDDEN);
+    if (p) {
+        SS4S_VideoCapabilities cap = pane->parent->app->ss4s.video_cap;
+        ml_picture_t target = ml_limit_picture(*p, cap.maxWidth, cap.maxHeight, cap.maxFps, cap.maxBitrate);
+        const lab_options_t *lab = &app_configuration->lab;
+        if (lab->adaptive_rate && lab->cap_mbps && lab->cap_mbps * 1000 < target.kbps)
+            target.kbps = lab->cap_mbps * 1000;
+        const char *codec = p->hevc && (cap.codecs & SS4S_VIDEO_H265) ? "H.265" : "H.264";
+        lv_label_set_text_fmt(pane->summary, "Quality  %dp%d     Codec  %s     Bitrate  %d %s",
+                              target.height, target.fps, codec, target.kbps % 1000 ? target.kbps : target.kbps / 1000,
+                              target.kbps % 1000 ? "kbps" : "Mbps");
+        lv_label_set_text_static(pane->hint, target.kbps != p->kbps || target.height != p->height || target.fps != p->fps
+            ? "The decoder or a limit in Rate & Recovery reduced this target."
+            : id == ML_HIGH_QUALITY
+            ? "Try 20 Mbps for fast camera turns. If playback stutters, try Balanced."
+            : id == ML_BALANCED ? "Keep 1080p60 at half the High quality bitrate."
+                               : "Use H.264 at 720p. The bitrate target matches Balanced.");
+    } else {
+        lv_label_set_text_static(pane->summary, "Adjust Quality and Bitrate below.");
+        lv_label_set_text_static(pane->hint, "Choose your codec and HDR in Video Settings.");
+        if (app_configuration->stream.width > 1920 && app_configuration->stream.height > 1080 &&
+            app_configuration->stream.fps > 60) {
+            lv_label_set_text_static(pane->res_warning, "If playback stutters, try 1080p or 60 FPS.");
+            lv_obj_clear_flag(pane->res_warning, LV_OBJ_FLAG_HIDDEN);
+        }
+        update_bitrate_label(pane);
+        update_bitrate_hint(pane);
+    }
+}
+
+static void on_preset_changed(lv_event_t *e) {
+    update_stream(lv_event_get_user_data(e));
+}
 
 const lv_fragment_class_t settings_pane_basic_cls = {
     .constructor_cb = pane_ctor,
@@ -75,8 +121,11 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_t *view = pref_pane_container(container);
     lv_obj_set_layout(view, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(view, LV_FLEX_FLOW_ROW_WRAP);
-    pref_title_label(view, locstr("Resolution and FPS"));
-
+    pref_title_label(view, "Preset");
+    lv_obj_t *picker = stream_picker(view, &app_configuration->lab.stream_preset);
+    pane->summary = pref_desc_label(view, NULL, false);
+    pane->hint = pref_desc_label(view, NULL, false);
+    pane->quality = pref_title_label(view, "Quality");
 
     int max_width = (int) app->ss4s.video_cap.maxWidth, max_height = (int) app->ss4s.video_cap.maxHeight;
     int native_width = app->ui.width, native_height = app->ui.height;
@@ -98,6 +147,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_t *res_dropdown = pref_dropdown_res(view, native_width, native_height, max_width, max_height,
                                                &app_configuration->stream.width, &app_configuration->stream.height);
     lv_obj_set_width(res_dropdown, LV_PCT(60));
+    pane->resolution = res_dropdown;
     lv_obj_add_event_cb(res_dropdown, on_res_fps_updated, LV_EVENT_VALUE_CHANGED, self);
 
     unsigned int max_fps = app->ss4s.video_cap.maxFps;
@@ -109,6 +159,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     const static int fps_options[] = {30, 60, 90, 120, 144, 240, 0};
     lv_obj_t *fps_dropdown = pref_dropdown_fps(view, fps_options, (int) max_fps, &app_configuration->stream.fps);
     lv_obj_set_flex_grow(fps_dropdown, 1);
+    pane->fps = fps_dropdown;
     lv_obj_add_event_cb(fps_dropdown, on_res_fps_updated, LV_EVENT_VALUE_CHANGED, self);
 
     pane->res_warning = lv_label_create(view);
@@ -118,7 +169,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_set_style_text_color(pane->res_warning, lv_palette_main(LV_PALETTE_AMBER), 0);
     lv_label_set_long_mode(pane->res_warning, LV_LABEL_LONG_WRAP);
 
-    pane->bitrate_label = pref_title_label(view, locstr("Video bitrate"));
+    pane->bitrate_label = pref_title_label(view, "Bitrate");
 
     unsigned int max = app->ss4s.video_cap.maxBitrate ? app->ss4s.video_cap.maxBitrate : 100000;
     lv_obj_t *bitrate_slider = pref_slider(view, &app_configuration->stream.bitrate, 5000, (int) max, BITRATE_STEP);
@@ -155,8 +206,9 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_set_width(language_dropdown, LV_PCT(100));
 #endif
 
-    update_bitrate_label(pane);
-    update_bitrate_hint(pane);
+    pref_desc_label(view, "Close Settings and reconnect to apply. Stream Engines controls the connection mode.", false);
+    lv_obj_add_event_cb(picker, on_preset_changed, LV_EVENT_VALUE_CHANGED, pane);
+    update_stream(pane);
 
     return view;
 }
@@ -175,16 +227,7 @@ static void on_res_fps_updated(lv_event_t *e) {
         lv_slider_set_value(pane->bitrate_slider, bitrate / BITRATE_STEP, LV_ANIM_OFF);
         app_configuration->stream.bitrate = lv_slider_get_value(pane->bitrate_slider) * BITRATE_STEP;
     }
-    if (app_configuration->stream.width > 1920 && app_configuration->stream.height > 1080 &&
-        app_configuration->stream.fps > 60) {
-        lv_obj_clear_flag(pane->res_warning, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text_static(pane->res_warning, locstr("Your computer may not perform well when using this "
-                                                           "resolution and framerate."));
-    } else {
-        lv_obj_add_flag(pane->res_warning, LV_OBJ_FLAG_HIDDEN);
-    }
-    update_bitrate_label(pane);
-    update_bitrate_hint(pane);
+    update_stream(pane);
 }
 
 static void on_fullscreen_updated(lv_event_t *e) {
@@ -193,7 +236,9 @@ static void on_fullscreen_updated(lv_event_t *e) {
 }
 
 static void update_bitrate_label(basic_pane_t *pane) {
-    lv_label_set_text_fmt(pane->bitrate_label, locstr("Video bitrate - %d kbps"), app_configuration->stream.bitrate);
+    int kbps = app_configuration->stream.bitrate;
+    if (kbps % 1000) lv_label_set_text_fmt(pane->bitrate_label, "Bitrate - %d kbps", kbps);
+    else lv_label_set_text_fmt(pane->bitrate_label, "Bitrate - %d Mbps", kbps / 1000);
 }
 
 static void update_bitrate_hint(basic_pane_t *pane) {

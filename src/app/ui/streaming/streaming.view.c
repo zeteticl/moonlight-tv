@@ -96,7 +96,8 @@ lv_obj_t *streaming_scene_create(lv_fragment_t *self, lv_obj_t *parent) {
         lv_obj_add_style(controller->quick,&controller->overlay_button_style_focused,LV_STATE_FOCUS_KEY);
         lv_obj_align(controller->quick,LV_ALIGN_TOP_LEFT,LV_DPX(26),LV_DPX(26));
         lv_obj_t *label=lv_label_create(controller->quick);
-        lv_label_set_text_fmt(label,"Next mode: %s",lab_engine_name(app_configuration->lab.engine));
+        lv_label_set_text_fmt(label,"Next mode: %s",lab_engine_name(
+            app_configuration->lab.recommended ? LAB_LOW : app_configuration->lab.engine));
         lv_obj_add_flag(controller->quick,LV_OBJ_FLAG_EVENT_BUBBLE);
     }
     lv_obj_t *actions_spacing = lv_obj_create(actions);

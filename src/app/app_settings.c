@@ -1,4 +1,5 @@
 #include "stream/video/lab_policy.h"
+#include "stream_preset.h"
 #include "app_settings.h"
 #include "config.h"
 
@@ -91,7 +92,8 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->lab.sweep_strength = 50;
     config->lab.sweep_period = 750;
     config->lab.test_seconds = 30;
-    config->lab.engine = 0;
+    ml_stream_defaults(&config->lab);
+    config->lab.engine = LAB_LOW;
     config->lab.rust_test = true;
     config->lab.rust_diagnostics = false;
     config->lab.adaptive_rate = false;
@@ -219,6 +221,8 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "lab_sweep_reverse", config->lab.sweep_reverse);
     ini_write_int(fp, "lab_test_seconds", config->lab.test_seconds);
     ini_write_int(fp, "lab_engine", config->lab.engine);
+    ini_write_string(fp, "lab_stream_preset", ml_preset_key(config->lab.stream_preset));
+    ini_write_bool(fp, "lab_recommended", config->lab.recommended);
     ini_write_int(fp, "lab_budget", config->lab.rate_mode);
     ini_write_int(fp, "lab_overlay_period", config->lab.overlay_period);
     ini_write_bool(fp, "lab_protect_local", config->lab.protect_local);
@@ -494,6 +498,10 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         int secs=0;
         set_int(&secs,value);
         config->lab.test_seconds=(secs==15 || secs==60 || secs==120 || secs==180) ? secs : 30;
+    } else if (INI_NAME_MATCH("lab_stream_preset")) {
+        config->lab.stream_preset = ml_preset_parse(value);
+    } else if (INI_NAME_MATCH("lab_recommended")) {
+        config->lab.recommended = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_engine")) {
         set_int(&config->lab.engine, value);
         if (config->lab.engine < 0 || config->lab.engine >= LAB_MODE_COUNT) config->lab.engine = 0;

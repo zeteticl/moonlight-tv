@@ -4,12 +4,27 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.3.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.3.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.4.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.4.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Dual Core 3.4.0 — Stream presets
+
+Open **Settings → Stream → Preset**. Tap a choice or move left or right and press OK. Close Settings to save and reconnect to apply. The names and video targets follow Hotaru. Moonlight handles frame pacing separately.
+
+| Preset | Quality | Codec | Bitrate target |
+| --- | --- | --- | --- |
+| 720p60 | 1280 × 720 at 60 FPS | H.264 | 10 Mbps |
+| Balanced | 1920 × 1080 at 60 FPS | H.265 preferred | 10 Mbps |
+| High quality | 1920 × 1080 at 60 FPS | H.265 preferred | 20 Mbps |
+| Custom | Saved resolution and FPS | Saved Video Settings | Saved bitrate |
+
+New installs and upgrades without a saved preset start with **High quality**. If fast turns stutter, try **Balanced**. The three fixed presets use SDR and allow H.264 fallback. The decoder and an enabled adaptive bitrate cap can lower the requested values. Scene complexity and the recovery budget affect measured Mbps. **Custom** restores the saved picture settings. Auto Test can request its own 1080p60 comparison without changing them.
+
+**Settings → Stream Engines → Use recommended connection** starts on. Normal play uses Common C Low delay, 60 FPS guard and the Matched bitrate budget. This is a fixed starting point based on a StanbyME test. It does not measure a new network on startup. Turning it off restores your saved mode, guard, budget and engine profile. Auto Test uses its own mode plan and saved controls. Applying a result or cycling Next mode switches off the recommendation so the chosen mode takes effect.
 
 ## Dual Core 3.3.0 — Compare 1080p60 on a paired PC
 
@@ -33,7 +48,7 @@ Rust now counts RTP sequence numbers after size and decryption checks and before
 
 ## Performance & Diagnostics
 
-Choose **Settings → Menus & Profiles → Streaming preset → Manual**, then **Stream Engines → Streaming core and video mode**. Close Settings to save. Reconnect to apply. Existing Common C selections retain their IDs. The Action, Balanced, Cinema and Auto presets select Common C modes.
+For manual engine selection, turn off **Use recommended connection** in **Stream Engines**. Choose **Settings → Menus & Profiles → Engine profile → Manual**, then **Stream Engines → Streaming core and video mode**. Close Settings to save. Reconnect to apply. Existing Common C selections retain their IDs. The Action, Balanced, Cinema and Auto engine profiles select Common C modes.
 
 The in-place Dual Core build includes five Common C modes (Direct, Queued, Adaptive, Low delay and Smooth) and four experimental Rust modes. For a Sunshine-compatible host, try Rust Standard first. If the connection fails, select **C - Direct** and reconnect. Use Common C for NVIDIA GameStream. Rust uses the same paired PC and does not need another account. Do not unpair to change engines.
 
@@ -183,13 +198,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.3.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.4.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.3.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.4.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

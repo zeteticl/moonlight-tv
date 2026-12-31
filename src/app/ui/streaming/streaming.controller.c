@@ -232,7 +232,8 @@ static void render_pad(streaming_controller_t *c) {
 
 static void cycle_engine(lv_event_t *event) {
     lab_options_t *l=&app_configuration->lab;
-    l->engine=(l->engine+1)%LAB_MODE_COUNT;
+    l->engine=((l->recommended ? LAB_LOW : l->engine)+1)%LAB_MODE_COUNT;
+    l->recommended=false;
     l->profile=0;
     lv_label_set_text_fmt(lv_obj_get_child(lv_event_get_target(event),0),"Next mode: %s",lab_engine_name(l->engine));
     lv_event_stop_bubbling(event);

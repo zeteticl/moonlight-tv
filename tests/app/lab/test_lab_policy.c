@@ -4,10 +4,38 @@
 #include "stream/video/lab_policy.h"
 #include "input/lab_touch.h"
 #include "lab_profiles.h"
+#include "stream_preset.h"
 #include "input/lab_motion.h"
 #define CHECK(x) do {if (!(x)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}} while(0)
 
 int main(void) {
+    lab_options_t saved = {.engine=LAB_SMOOTH, .profile=2, .rate_mode=2, .cap_mbps=15, .guard_60=false};
+    ml_stream_defaults(&saved);
+    CHECK(saved.stream_preset == ML_HIGH_QUALITY && saved.recommended);
+    lab_options_t active = saved;
+    ml_connection_apply(&active);
+    CHECK(active.engine == LAB_LOW && active.guard_60 && !active.rate_mode && !active.profile);
+    CHECK(active.cap_mbps == 15 && saved.engine == LAB_SMOOTH && !saved.guard_60);
+    active = saved;
+    active.auto_test = true;
+    ml_connection_apply(&active);
+    CHECK(active.engine == LAB_SMOOTH && active.profile == 2 && active.rate_mode == 2 && !active.guard_60);
+    saved.recommended = false;
+    ml_connection_apply(&saved);
+    CHECK(saved.engine == LAB_SMOOTH && !saved.guard_60 && saved.profile == 2 && saved.rate_mode == 2);
+    for (int id=0; id<ML_PRESET_COUNT; ++id) CHECK(ml_preset_parse(ml_preset_key(id)) == id);
+    CHECK(ml_preset_parse("unknown") == ML_CUSTOM && ml_preset_parse(NULL) == ML_CUSTOM);
+    CHECK(!ml_picture(-1,false) && !ml_picture(4,false) && !ml_picture(ML_CUSTOM,false));
+    const ml_picture_t *high=ml_picture(ML_HIGH_QUALITY,false), *bal=ml_picture(ML_BALANCED,false);
+    const ml_picture_t *low=ml_picture(ML_720P60,false);
+    CHECK(ml_picture(ML_CUSTOM,true)==high && ml_picture(ML_720P60,true)==high);
+    CHECK(high->width==1920 && high->height==1080 && high->fps==60 && high->kbps==20000 && high->hevc);
+    CHECK(bal->width==1920 && bal->height==1080 && bal->fps==60 && bal->kbps==10000 && bal->hevc);
+    CHECK(low->width==1280 && low->height==720 && low->fps==60 && low->kbps==10000 && !low->hevc);
+    ml_picture_t capped=ml_limit_picture(*high,1280,720,30,8500);
+    CHECK(capped.width==1280 && capped.height==720 && capped.fps==30 && capped.kbps==8500);
+    capped=ml_limit_picture(*high,0,0,0,0);
+    CHECK(capped.width==1920 && capped.height==1080 && capped.fps==60 && capped.kbps==20000);
     CHECK(!lab_retry_warmup(true,true,false,false,false,7999));
     CHECK(lab_retry_warmup(true,true,false,false,false,8000));
     CHECK(!lab_retry_warmup(false,true,false,false,false,8000));
