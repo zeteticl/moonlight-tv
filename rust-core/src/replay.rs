@@ -73,6 +73,19 @@ pub fn trace(
         while let Some(p) = source.poll_packet() {
             frame.push(p);
         }
+        #[cfg(test)]
+        if case == 9 {
+            // Keep the RTP sequence intact but clear the data flag on the
+            // last parity packet. The receiver still gets every datagram.
+            use moonlight_common::types::video::packet::{RtpVideoHeader, VideoHeader, VideoHeaderFlags};
+            let parity = frame.last_mut().unwrap();
+            let mut bytes = parity.to_vec();
+            let header = &mut bytes[RtpVideoHeader::SIZE..][..VideoHeader::SIZE];
+            let mut h = VideoHeader::deserialize((&*header).try_into().unwrap());
+            h.flags = VideoHeaderFlags::empty();
+            h.serialize(header.try_into().unwrap());
+            *parity = bytes.into();
+        }
         if case == 6 && i % 3 == 0 {
             frame.swap(0, 1);
         }

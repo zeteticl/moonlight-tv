@@ -38,9 +38,12 @@ def prepare(archive):
         # after the upstream packet checks. No packet payloads are retained.
         (video / "lab.rs").write_bytes((ROOT / "lab_counters.rs").read_bytes())
         change(video / "mod.rs", "pub mod stream;", "pub mod stream;\npub mod lab;")
-        change(depay, "        let frame_index = video_header.frame_index;",
+        # Count valid RTP arrivals before the depayloader filters packets by
+        # video flags. Filtered packets still use an RTP sequence number.
+        flag_check = "        if !video_header\n            .flags\n            .contains(VideoHeaderFlags::CONTAINS_VIDEO_DATA)"
+        change(depay, flag_check,
                "        super::lab::packet(rtp_header.sequence_number, unencrypted_packet.len());\n"
-               "        let frame_index = video_header.frame_index;")
+               + flag_check)
         anchor = ".reconstruct_data(&mut shards[0..(total_data_shards + total_parity_shards)])?;"
         change(depay, anchor, anchor + "\n            super::lab::repair(total_data_shards - data_shards);")
         # Avoid reparsing every completed frame just to trace it. take_frame

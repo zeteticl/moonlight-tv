@@ -298,6 +298,14 @@ bool streaming_sops_supported(PDISPLAY_MODE modes, int w, int h, int fps) {
 void session_config_init(app_t *app, session_config_t *config, const SERVER_DATA *server,
                          const CONFIGURATION *app_config) {
     config->stream = app_config->stream;
+    bool compare_1080 = app_config->lab.auto_test && app_config->lab.compare_1080;
+    if (compare_1080) {
+        config->stream.width = 1920;
+        config->stream.height = 1080;
+        config->stream.fps = 60;
+        config->stream.bitrate = 20000;
+        config->stream.supportedVideoFormats = 0;
+    }
     config->vmouse = app_config->virtual_mouse;
     config->touchpad_mode = app_config->touchpad_mode;
     config->touchpad_speed = app_config->touchpad_speed;
@@ -329,13 +337,13 @@ void session_config_init(app_t *app, session_config_t *config, const SERVER_DATA
     if (video_cap.codecs & SS4S_VIDEO_H264) {
         config->stream.supportedVideoFormats |= VIDEO_FORMAT_H264;
     }
-    if (app_config->hevc && video_cap.codecs & SS4S_VIDEO_H265) {
+    if ((app_config->hevc || compare_1080) && video_cap.codecs & SS4S_VIDEO_H265) {
         config->stream.supportedVideoFormats |= VIDEO_FORMAT_H265;
-        if (app_config->hdr && video_cap.hdr) {
+        if (!compare_1080 && app_config->hdr && video_cap.hdr) {
             config->stream.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
         }
     }
-    if (app_config->av1 && video_cap.codecs & SS4S_VIDEO_AV1) {
+    if (!compare_1080 && app_config->av1 && video_cap.codecs & SS4S_VIDEO_AV1) {
         config->stream.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN8;
         if (app_config->hdr && video_cap.hdr) {
             config->stream.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
@@ -345,7 +353,7 @@ void session_config_init(app_t *app, session_config_t *config, const SERVER_DATA
     if (config->stream.supportedVideoFormats == 0) {
         config->stream.supportedVideoFormats = VIDEO_FORMAT_H264;
     }
-    if (video_cap.colorSpace & SS4S_VIDEO_CAP_COLORSPACE_BT2020 &&
+    if (!compare_1080 && video_cap.colorSpace & SS4S_VIDEO_CAP_COLORSPACE_BT2020 &&
         (config->stream.supportedVideoFormats & ~VIDEO_FORMAT_MASK_H264)) {
         config->stream.colorSpace = COLORSPACE_REC_2020;
     } else if (video_cap.colorSpace & SS4S_VIDEO_CAP_COLORSPACE_BT709) {

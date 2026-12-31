@@ -113,10 +113,11 @@ typedef struct {
     unsigned seconds, received, gaps;
     int status, error, budget;
     unsigned cpu_n,decoder_n,rec_n,pauses,overflows,stalls;
+    unsigned late, slow_windows, peak_handoff_us;
     uint64_t cpu_sum,decoder_sum,rec_sum,p99sum;
     int first_slow;
     lab_span_t start,end;
-    bool tested,ranked,score_cpu,score_dec,score_rec;
+    bool tested,ranked,score_cpu,score_dec,score_rec,warmup_retried;
     int score;
     uint64_t elapsed, bytes, p95sum, rttsum;
     int width, height, fps;
@@ -124,8 +125,17 @@ typedef struct {
     int target_kbps, audio_mode, test_count;
     char codec[24];
     bool sweep, motion_incomplete;
-    float low;
+    float low, lowest_submit_fps;
 } lab_result_t;
+static inline void lab_handoff_window(lab_result_t *r, unsigned delta, unsigned sent,
+                                      unsigned late, unsigned peak) {
+    if (!delta || r->fps<=0) return;
+    float fps=sent*1000.f/delta;
+    if (r->seconds==1 || fps<r->lowest_submit_fps) r->lowest_submit_fps=fps;
+    r->late += late;
+    if (peak > r->peak_handoff_us) r->peak_handoff_us=peak;
+    if (sent*100000ULL < 95ULL*(unsigned)r->fps*delta) r->slow_windows++;
+}
 static inline void lab_record(lab_result_t *r, unsigned delta, unsigned frames, unsigned gaps,
                               uint64_t bytes, unsigned p95, unsigned rtt) {
     if (!delta) return;
@@ -156,7 +166,8 @@ static inline int lab_component(const lab_result_t *r,int dim){
     double wait=r->submit_us/(1000.*r->submitted);
     if(r->score_dec && r->decoder_n)wait+=r->decoder_sum/(1000.*r->decoder_n);
     switch(dim){
-        case 0:return lab_points(100*ratio/(1.+(tail>frame?(tail-frame)/frame*.25:0)+r->stalls/(double)r->seconds));
+        case 0:return lab_points(100*ratio/(1.+(tail>frame?(tail-frame)/frame*.25:0)+r->stalls/(double)r->seconds+
+                          r->slow_windows/(double)r->seconds + r->late/(double)r->submitted));
         case 1:return lab_points(100/(1.+wait/frame));
         case 2:return lab_points(100.*r->received/(r->received+5.*r->gaps+2.*r->pauses+2.*r->overflows+1e-9));
         case 3:if(r->rec_n)return lab_points(100./(1.+r->rec_sum/(200.*r->rec_n)));break;
@@ -193,6 +204,11 @@ static inline int lab_index(const lab_result_t *r) {
 }
 static inline bool lab_finished(const lab_result_t *r, int duration) {
     return duration > 0 && r->elapsed >= (unsigned)duration * 1000u;
+}
+static inline bool lab_retry_warmup(bool testing, bool preset, bool automatic_input,
+                                    bool retried, bool measuring, unsigned idle_ms) {
+    return testing && preset && !automatic_input && !retried && !measuring &&
+           idle_ms >= 8000 && idle_ms <= INT32_MAX;
 }
 static inline int lab_next_engine(int mode, bool complete, bool stopped) {
     return !stopped && complete && mode >= 0 && mode+1 < LAB_MODE_COUNT ? mode+1 : -1;
@@ -231,11 +247,24 @@ static inline lab_validity_t lab_validity(const lab_result_t runs[LAB_MODE_COUNT
     }
     return complete>=2 || (complete==1 && expected==1) ? LAB_VALID:LAB_MISSING;
 }
+// Rounded scores frequently tie on a clean LAN. Use the same ordering for
+// the result screen, the recommendation and the two-mode retest.
+static inline bool lab_prefer(const lab_result_t *a, const lab_result_t *b) {
+    int sa=lab_index(a), sb=lab_index(b);
+    if (sa!=sb) return sa>sb;
+    if (!a->seconds || !b->seconds || !a->submitted || !b->submitted) return false;
+    uint64_t slow_a=(uint64_t)a->slow_windows*b->seconds;
+    uint64_t slow_b=(uint64_t)b->slow_windows*a->seconds;
+    if (slow_a!=slow_b) return slow_a<slow_b;
+    if (a->late*b->submitted!=b->late*a->submitted)
+        return a->late*b->submitted<b->late*a->submitted;
+    return a->submit_us/(double)a->submitted < b->submit_us/(double)b->submitted;
+}
 static inline int lab_best(const lab_result_t runs[LAB_MODE_COUNT]) {
     int best=-1;
     for (int i=0; i<lab_result_count(runs); i++) {
         if (runs[i].status || !runs[i].elapsed || !runs[i].submitted) continue;
-        if (best<0 || lab_index(&runs[i])>lab_index(&runs[best])) best=i;
+        if (best<0 || lab_prefer(&runs[i],&runs[best])) best=i;
     }
     return best;
 }
@@ -244,10 +273,10 @@ static inline int lab_finalists(const lab_result_t *runs,int limit,int *plan) {
     int count=0;
     for (int i=0;i<limit && i<lab_result_count(runs);i++) {
         if (runs[i].status || !runs[i].submitted) continue;
-        if (count==0 || lab_index(runs+i)>lab_index(runs+plan[0])) {
+        if (count==0 || lab_prefer(runs+i,runs+plan[0])) {
             if(count) plan[1]=plan[0];
             plan[0]=i;
-        } else if(count==1 || lab_index(runs+i)>lab_index(runs+plan[1])) plan[1]=i;
+        } else if(count==1 || lab_prefer(runs+i,runs+plan[1])) plan[1]=i;
         if(count<2) count++;
     }
     return count;

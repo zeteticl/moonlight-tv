@@ -144,6 +144,7 @@ int main(int argc,char **argv) {
     }
     lv_group_del(g);
     CHECK(config.lab.engine==1 && config.lab.touch==1 && config.lab.sidebar && config.lab.dashboard);
+    CHECK(config.lab.compare_1080 && config.lab.auto_test);
 #ifdef ML_DUAL_CORE
     CHECK(config.lab.rust_test && config.lab.rust_diagnostics);
 #endif
@@ -152,6 +153,8 @@ int main(int argc,char **argv) {
         runs[i]=(lab_result_t){.fps=60,.width=1920,.height=1080,.target_kbps=20000,
             .submitted=60,.submit_us=60000+i*12000,.codec="H265",.sweep=true};
         lab_record(&runs[i],1000,60,0,2200000,22,5);
+        runs[i].tested=true;
+        lab_handoff_window(&runs[i],1000,60,1,28500);
     }
     for(int j=0;j<LAB_MODE_COUNT;j++) {
         lv_obj_t *dialog=lab_result_page(runs,j);

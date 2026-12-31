@@ -56,13 +56,14 @@ static inline lv_obj_t *lab_result_page(const lab_result_t runs[LAB_MODE_COUNT],
         int j=i;
         if (!runs[i].status) done++;
         if(comparable && !runs[i].status) {
-            while(j && (runs[order[j-1]].status || lab_index(runs+order[j-1])<lab_index(runs+i))){
+            while(j && (runs[order[j-1]].status || lab_prefer(runs+i,runs+order[j-1]))){
                 order[j]=order[j-1];j--;
             }
         }
         order[j]=i;
     }
-    snprintf(text,sizeof(text),"%d of %d modes completed. Details toggles the score breakdown. Retest runs a comparison with stick movement off.",done,count);
+    snprintf(text,sizeof(text),"%d of %d modes completed. FPS counts frames accepted by the player. Samples last about one second. "
+             "Select Details for scores. Retest turns off stick movement.",done,count);
     result_text(body,text,false);
     if (comparable) {
         static const char *names[]={"Smoothest","Fastest processing","Most stable","Fastest recovery","Lowest load"};
@@ -99,8 +100,12 @@ static inline lv_obj_t *lab_result_page(const lab_result_t runs[LAB_MODE_COUNT],
             if (a->rec_n) snprintf(rec,sizeof(rec),"%.1f ms",a->rec_sum/(double)a->rec_n);
             if (a->decoder_n) snprintf(dec,sizeof(dec),"%.2f ms",a->decoder_sum/(1000.*a->decoder_n));
             if (a->first_slow) snprintf(slow,sizeof(slow),"%ds",a->first_slow);
-            snprintf(text+used,sizeof(text)-used,"\nCPU %s   Decoder %s   Recovery %s   First below 90%% FPS %s",
-                     cpu,dec,rec,slow);
+            snprintf(text+used,sizeof(text)-used,"\nCPU %s   Decoder %s   Recovery %s   First below 90%% FPS %s"
+                     "\nLowest %.1f FPS   Below %.1f FPS in %u/%u samples"
+                     "\n%u frames took over %.2f ms to submit. Longest %.2f ms.%s",
+                     cpu,dec,rec,slow,a->lowest_submit_fps,a->fps*.95,a->slow_windows,a->seconds,
+                     a->late,a->fps>0 ? 1000./a->fps : 0.,a->peak_handoff_us/1000.,
+                     a->warmup_retried ? " Warm-up restarted once." : "");
             if(a->elapsed>=240000 && a->start.ms && a->end.ms){
                 used=strlen(text);
                 char load[100]="";

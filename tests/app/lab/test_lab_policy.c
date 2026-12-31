@@ -8,6 +8,32 @@
 #define CHECK(x) do {if (!(x)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}} while(0)
 
 int main(void) {
+    CHECK(!lab_retry_warmup(true,true,false,false,false,7999));
+    CHECK(lab_retry_warmup(true,true,false,false,false,8000));
+    CHECK(!lab_retry_warmup(false,true,false,false,false,8000));
+    CHECK(!lab_retry_warmup(true,false,false,false,false,8000));
+    CHECK(!lab_retry_warmup(true,true,true,false,false,8000));
+    CHECK(!lab_retry_warmup(true,true,false,true,false,8000));
+    CHECK(!lab_retry_warmup(true,true,false,false,true,8000));
+    CHECK(!lab_retry_warmup(true,true,false,false,false,UINT32_MAX));
+    lab_result_t paced={.fps=60,.submitted=600,.received=600,.seconds=10,.elapsed=10000};
+    int smooth=lab_component(&paced,0);
+    lab_handoff_window(&paced,1000,57,0,300);
+    CHECK(!paced.slow_windows && paced.peak_handoff_us==300);
+    lab_handoff_window(&paced,1010,57,2,22000);
+    lab_handoff_window(&paced,0,0,1,45000);
+    CHECK(paced.slow_windows==1 && paced.late==2 && paced.peak_handoff_us==22000);
+    CHECK(lab_component(&paced,0)<smooth);
+    CHECK(lab_component(&paced,2)==100);
+    lab_result_t window={.fps=60};
+    lab_record(&window,1000,60,0,1,17,1);
+    lab_handoff_window(&window,1000,60,0,20);
+    CHECK(window.lowest_submit_fps==60.f);
+    lab_record(&window,1000,60,0,1,17,1);
+    lab_handoff_window(&window,1000,0,0,0);
+    lab_record(&window,1000,60,0,1,17,1);
+    lab_handoff_window(&window,1000,60,0,20);
+    CHECK(window.lowest_submit_fps==0 && window.slow_windows==1 && window.low==60.f);
     for (int mask=0;mask<4;mask++) {
         lab_axes_t a=lab_sweep(0,15,mask&1,mask&2,50,750,false);
         lab_axes_t b=lab_sweep(750,15,mask&1,mask&2,50,750,false);
@@ -93,6 +119,21 @@ int main(void) {
     lab_rank(partial);
     CHECK(!partial[1].score_cpu && !partial[0].score_dec && !partial[1].score_rec);
     CHECK(lab_can_apply(partial) && lab_best(partial)==0);
+    lab_result_t tied[LAB_MODE_COUNT];
+    memcpy(tied,partial,sizeof(tied));
+    tied[1]=tied[0];
+    tied[0].slow_windows=1;
+    int finalists[2];
+    CHECK(lab_best(tied)==1 && lab_finalists(tied,LAB_MODE_COUNT,finalists)==2 &&
+          finalists[0]==1 && finalists[1]==0);
+    tied[0].slow_windows=0;
+    tied[0].late=1;
+    CHECK(lab_best(tied)==1);
+    tied[0].late=0;
+    tied[0].submit_us++;
+    CHECK(lab_best(tied)==1);
+    tied[0].submit_us--;
+    CHECK(lab_best(tied)==0);
     partial[1].status=LAB_FAIL;
     CHECK(!lab_can_apply(partial));
     partial[1].status=LAB_SKIP;partial[2].status=LAB_SKIP;

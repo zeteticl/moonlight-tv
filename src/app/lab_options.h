@@ -10,7 +10,7 @@ typedef struct lab_options_t {
     int engine;
     bool rust_test, rust_diagnostics;
     int rate_mode, overlay_period, suite;
-    bool protect_local, save_scores, guard_60;
+    bool protect_local, save_scores, guard_60, compare_1080;
     char scores[5][168];
     // Per-session only. Never use these values from a configuration file.
     int plan[9], plan_len, plan_at;

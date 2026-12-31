@@ -31,11 +31,11 @@ static void close_player(session_t *session) {
     if (player) SS4S_PlayerClose(player);
 }
 
-typedef enum { END_STOP, END_RETRY, END_ADVANCE } lab_end_t;
+typedef enum { END_STOP, END_RETRY, END_ADVANCE, END_WARMUP } lab_end_t;
 static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     uint32_t last_sample = SDL_GetTicks(), last_change = last_sample;
     uint64_t cpu = 0;
-    bool asked = false, probed = false;
+    bool asked = false, probed = false, restart = false;
     SDL_AtomicSet(&s->last_video, (int)last_sample);
     SDL_LockMutex(s->mutex);
     while (!s->interrupted && !s->recover_pending) {
@@ -53,6 +53,16 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
                 asked = true;
                 commons_log_warn("Lab", "No accepted video for 2.5s. Requesting a keyframe.");
             } else if (age >= 8000 && (s->lab.retry || s->lab.auto_test)) {
+                // Never replace a measured window or repeat automatic input.
+                if (lab_retry_warmup(s->lab.auto_test, s->lab.compare_1080,
+                                     s->lab.sweep_left || s->lab.sweep_right, s->warmup_retried,
+                                     SDL_AtomicGet(&s->sample_start)!=0, age)) {
+                    SDL_LockMutex(s->mutex);
+                    if (SDL_AtomicGet(&s->sample_start) ||
+                        (uint32_t)SDL_AtomicGet(&s->last_video)!=now-age) continue;
+                    restart=true;
+                    break;
+                }
                 session_interrupt(s, false, STREAMING_INTERRUPT_WATCHDOG);
             }
         }
@@ -85,6 +95,7 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     lab_end_t outcome = END_STOP;
     if (!s->interrupted) {
         if (s->recover_pending) outcome=END_RETRY;
+        else if (restart) outcome=END_WARMUP;
         else if (s->lab.auto_test && s->lab.plan_at+1 < s->lab.plan_len &&
                  SDL_AtomicGet(&s->round_done))
             outcome=END_ADVANCE;
@@ -95,11 +106,13 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     return outcome;
 }
 
-static bool retry_after_pause(session_t *s, bool use_h264, bool advance) {
+static bool retry_after_pause(session_t *s, bool use_h264, lab_end_t action) {
+    bool advance=action==END_ADVANCE, restart=action==END_WARMUP;
     SDL_LockMutex(s->mutex);
-    if (!s->interrupted && (advance || s->attempts < s->lab.retry)) {
-        if (!advance) s->attempts++;
-        uint32_t delay = advance ? 1800u : 1500u * s->attempts;
+    if (!s->interrupted && (advance || (restart && !s->warmup_retried) ||
+                            (action==END_RETRY && s->attempts < s->lab.retry))) {
+        if (action==END_RETRY) s->attempts++;
+        uint32_t delay = advance || restart ? 1800u : 1500u * s->attempts;
         uint32_t start = SDL_GetTicks();
         while (!s->interrupted) {
             uint32_t elapsed = SDL_GetTicks() - start;
@@ -113,8 +126,13 @@ static bool retry_after_pause(session_t *s, bool use_h264, bool advance) {
                     return false;
                 }
                 int next=s->lab.plan[++s->lab.plan_at];
+                s->warmup_retried=false;
                 s->lab.engine=next;
                 s->lab.queued_video=next!=LAB_DIRECT;
+            }
+            if (restart) {
+                s->warmup_retried=true;
+                commons_log_warn("Lab", "No video during warm-up. Retrying this test once.");
             }
             if (use_h264 && s->lab.fallback && (s->config.stream.supportedVideoFormats & VIDEO_FORMAT_H264)) {
                 s->config.stream.supportedVideoFormats = VIDEO_FORMAT_H264;
@@ -200,7 +218,7 @@ start_stream:
     bool stop_now=session->interrupted;
     SDL_UnlockMutex(session->mutex);
     if (stop_now) goto thread_cleanup;
-    bool resume=session->attempts || (session->lab.auto_test && session->lab.plan_at>0);
+    bool resume=session->attempts || session->warmup_retried || (session->lab.auto_test && session->lab.plan_at>0);
     gs_limit_start(client,resume);
     if ((resume && !same_game(client,session)) ||
         (session->lab.auto_test && !resume && server->currentGame && server->currentGame!=appId)) {
@@ -231,7 +249,7 @@ start_stream:
     SDL_UnlockMutex(session->mutex);
     if (stop_now) goto thread_cleanup;
     if (ret != GS_OK) {
-        if (session->attempts && retry_after_pause(session, false, false)) goto start_stream;
+        if (session->attempts && retry_after_pause(session, false, END_RETRY)) goto start_stream;
         session_set_state(session, STREAMING_ERROR);
         const char *gs_error = NULL;
         gs_get_error(&gs_error);
@@ -290,12 +308,12 @@ start_stream:
             lab_test_mark(session->lab.engine,LAB_FAIL,startResult);
             session_connection_callbacks_reset(session);
             close_player(session);
-            if (retry_after_pause(session,false,true)) goto start_stream;
+            if (retry_after_pause(session,false,END_ADVANCE)) goto start_stream;
         }
         if ((decoder_error && session->lab.fallback) || session->attempts) {
             session_connection_callbacks_reset(session);
             close_player(session);
-            if (retry_after_pause(session, decoder_error, false)) goto start_stream;
+            if (retry_after_pause(session, decoder_error, END_RETRY)) goto start_stream;
         }
         session_set_state(session, STREAMING_ERROR);
         switch (startResult) {
@@ -350,7 +368,7 @@ start_stream:
     if (outcome != END_STOP) {
         session_connection_callbacks_reset(session);
         close_player(session);
-        if (retry_after_pause(session, outcome==END_RETRY, outcome==END_ADVANCE)) goto start_stream;
+        if (retry_after_pause(session, outcome==END_RETRY, outcome)) goto start_stream;
     }
 
     if (session->quitapp) {

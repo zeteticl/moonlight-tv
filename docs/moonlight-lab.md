@@ -4,12 +4,22 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.2.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.2.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.3.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.3.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Dual Core 3.3.0 — Compare 1080p60 on a paired PC
+
+In **Auto Test**, enable **Run once on the next stream**, **Use 1080p60 for Auto Test** and **Include four Rust modes**. Start a repeating scene on Sunshine. The comparison requests 1920 × 1080 at 60 FPS with a 20 Mbps target, SDR, and HEVC or H.264. Hardware limits still apply. The host may encode fewer bits for a static picture. This option starts off and affects Auto Test sessions only. Applying a winning mode leaves your regular resolution, frame rate and bitrate unchanged.
+
+The result screen counts frames accepted by the player. A 60 Hz display alone cannot confirm how many distinct frames reached the panel. At 60 FPS, check the lowest sample, how many samples were below 57 FPS, and how many frames took longer than one frame period (16.67 ms) to submit. Each sample lasts about a second. For equal scores the app prefers fewer slow samples as a proportion of all samples, then a smaller share of late submissions, then lower mean submission time. Use the longer retest if the leading modes differ by a point or less.
+
+The 1080p60 test uses Rec. 709 when supported. It requests a keyframe after 2.5 seconds without accepted video. If warm-up is still stalled at eight seconds, the test can reconnect once to the same paired host and running game. Automatic stick movement disables that retry. A completed row records the restart. Once measurement starts, an extended stall can end a test and cannot trigger a replacement run.
+
+Rust now counts RTP sequence numbers after size and decryption checks and before filtering on video flags. Previous builds could count an intentionally ignored packet as a sequence gap. A gap can still close when a packet arrives late. Inspect the frame gaps and late packet counts together.
 
 ## Dual Core 3.2.0 — 60 FPS guard
 
@@ -61,7 +71,7 @@ A failed handshake stops further attempts on the unavailable core. Some mode-spe
 
 | Component | Weight | Calculation |
 | --- | ---: | --- |
-| Smoothness | 30 | Submitted FPS as a percentage of target, capped at 100, divided by 1 plus the stall sample share and one quarter of the fractional excess of mean P95/P99 over one frame period |
+| Smoothness | 30 | Submitted FPS as a percentage of target, capped at 100, divided by the sum of 1, the stall sample share, the share of samples below 95% of target FPS, the share of submissions over one frame period, and one quarter of the fractional excess of mean P95/P99 over one frame period |
 | Latency | 25 | 100 divided by 1 plus mean submit and available player delay in frame periods. Rust includes time waiting in both queues |
 | Stability | 20 | 100 times received frames divided by received frames plus five times frame gaps, twice player pauses and twice queue overflows |
 | Recovery | 15 | 100 divided by 1 plus mean recovery interval in units of 200 ms |
@@ -173,13 +183,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.1.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.3.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.1.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.3.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

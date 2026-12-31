@@ -242,6 +242,7 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
     result.target_kbps=session->config.stream.bitrate;
     result.audio_mode=session->lab.audio_queue;
     result.tested=session->lab.auto_test;
+    result.warmup_retried=session->warmup_retried;
     result.budget=session->lab.rate_mode;
     result.test_count=lab_test_count(session->lab.rust_test);
     if (session->lab.engine>=LAB_RUST) {
@@ -633,6 +634,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     else if (!l->auto_test || !SDL_AtomicGet(&session->round_done)) {
         lab_record(&result, delta, stats.receivedFrames, stats.networkDroppedFrames, metrics.bytes,
                    metrics.p95, stats.rtt);
+        lab_handoff_window(&result, delta, stats.submittedFrames, metrics.over_budget, metrics.peak_handoff_us);
         result.p99sum+=metrics.p99;
         result.pauses+=metrics.pauses;
         result.overflows+=metrics.queue_full;
@@ -704,8 +706,8 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
                 snprintf(extra,sizeof(extra),"\nCPU %s   RSS %s\nZone 0 %s   CPU0 %s", c,r,t,m);
             }
             if (l->auto_test) {
-                snprintf(rate,sizeof(rate),"\nTest %d/%d   %s   %u/%d s", l->engine+1,result.test_count,
-                         warmup ? "Warm-up" : "Measuring",(unsigned)(result.elapsed/1000),l->test_seconds);
+                snprintf(rate,sizeof(rate),"\nTest %d/%d   %s   %u/%d s", l->plan_at+1,l->plan_len,
+                         metrics.warmup ? "Warm-up" : "Measuring",(unsigned)(result.elapsed/1000),l->test_seconds);
             } else if (l->adaptive_rate) {
                 int state = SDL_AtomicGet(&session->abr_state);
                 snprintf(rate,sizeof(rate),"\n%s %.1f Mbps", state == 2 ? "Requested" :
@@ -725,17 +727,14 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
                 else if (stats.hostLatency.total && host_latency_ms(&stats.hostLatency) > 15)
                     tip = "\nSlow host. Check PC load.";
             }
-            char progress[90]="";
-            if (l->auto_test) snprintf(progress,sizeof(progress),"\nTest %d/%d   %u/%d s%s",l->plan_at+1,l->plan_len,
-                (unsigned)(result.elapsed/1000),l->test_seconds,warmup?"   Warm-up":"");
             char audio[100]="";
             if(metrics.audio_valid) snprintf(audio,sizeof(audio),"\nAudio Q %d ms   P95 %.1f ms   A/V sent %+d ms",
                 metrics.audio_peak,metrics.audio_p95/1000.,metrics.av_delta);
             snprintf(stats.lab_text, sizeof(stats.lab_text),
-                "%s   Target %.1f Mbps\nArrival P95 / P99   %d / %d ms\nQueue peak %d   Wait max %.1f ms\nFeed %.1f ms   Sent %.1f FPS   Late %u%s%s%s%s%s",
+                "%s   Target %.1f Mbps\nArrival P95 / P99   %d / %d ms\nQueue peak %d   Wait max %.1f ms\nFeed %.1f ms   Sent %.1f FPS   Late %u%s%s%s%s",
                 lab_engine_name(l->engine), metrics.target / 1000., metrics.p95, metrics.p99,
                 metrics.depth, metrics.max_queue_us / 1000., feed, stats.decodedFps, metrics.over_budget,
-                rate, extra, audio, progress, tip);
+                rate, extra, audio, tip);
         }
         vdec_stats_post(&stats, &info, epoch);
     }

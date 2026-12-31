@@ -223,6 +223,7 @@ bool settings_save(app_settings_t *config) {
     ini_write_int(fp, "lab_overlay_period", config->lab.overlay_period);
     ini_write_bool(fp, "lab_protect_local", config->lab.protect_local);
     ini_write_bool(fp, "lab_guard_60", config->lab.guard_60);
+    ini_write_bool(fp, "lab_compare_1080", config->lab.compare_1080);
     ini_write_bool(fp, "lab_save_scores", config->lab.save_scores);
     for(int i=0;i<5;i++) if(config->lab.scores[i][0]) {
         char key[32];
@@ -502,6 +503,8 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
     } else if (INI_NAME_MATCH("lab_overlay_period")) {
         int v=0; set_int(&v,value);
         config->lab.overlay_period=(v==2||v==5)?v:1;
+    } else if (INI_NAME_MATCH("lab_compare_1080")) {
+        config->lab.compare_1080=INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_guard_60")) {
         config->lab.guard_60=INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_protect_local")) {

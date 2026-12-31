@@ -41,6 +41,16 @@ fn callbacks() -> Sink {
 
 #[test]
 fn four_modes_reject_reconnect_stream_media_and_stop() {
+    // Exercise the counters here so two tests never own the live statistics
+    // concurrently. Replay on other threads leaves these counters alone.
+    {
+        use moonlight_common::proto::stream::video::lab;
+        lab::reset(true);
+        let [sent, lost, complete, _] = crate::replay::trace(9, 12, |_| {}).unwrap();
+        assert_eq!((lost, complete), (0, 12));
+        assert_eq!((lab::count(0), lab::count(1)), (sent, 0));
+        lab::reset(false);
+    }
     let sink = callbacks();
     for mode in 5..=8 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();

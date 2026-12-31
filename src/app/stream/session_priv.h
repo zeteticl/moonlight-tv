@@ -32,6 +32,7 @@ struct session_t {
     SDL_atomic_t last_video, target_rate, desired_rate, abr_state;
     SDL_atomic_t cpu_pct, rss_kib, thermal, mhz;
     bool recover_pending;
+    bool warmup_retried;
     int attempts;
     unsigned logged_runs;
     bool interrupted;

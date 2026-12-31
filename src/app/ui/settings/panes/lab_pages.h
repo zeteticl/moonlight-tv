@@ -118,6 +118,8 @@ static void lab_picture_controls(lv_obj_t *v) {
 }
 START(auto_test)
     CHECK("Run once on the next stream",auto_test);
+    CHECK("Use 1080p60 for Auto Test",compare_1080);
+    NOTE("Request 1080p at 60 FPS, 20 Mbps and SDR for each test. Use HEVC when available or H.264 otherwise. Regular streams keep your video settings.");
 #ifdef ML_DUAL_CORE
     CHECK("Include four Rust modes",rust_test);
     NOTE("Compare modes runs 5 Common C modes and optionally 4 Rust modes on a paired PC. NVIDIA GameStream only runs C.");
@@ -137,7 +139,8 @@ START(auto_test)
     CHOICE("Change direction every",sweep_period,{"0.5 s",500},{"0.75 s",750},{"1 s",1000},{"1.5 s",1500});
     CHECK("Start by moving right",sweep_reverse);
     NOTE("Opening the menu, losing focus or using the controller stops automatic movement for all remaining runs. View-only blocks movement.");
-    NOTE("Use a repeating scene. Each run skips three warm-up samples and keeps the same starting bitrate. Adaptive rate, presets and retries are paused.");
+    NOTE("Use a repeating scene. Each run skips three warm-up samples. Adaptive bitrate and game presets pause during the test.");
+    NOTE("The 1080p60 test retries once after 8 seconds without video during warm-up. Automatic stick movement disables this retry. Measured stalls stay in the results.");
     NOTE("Disconnect leaves the game running on the PC. Completed rows stay available until the next test or exit.");
     pref_header(v,"Live test results");
     lab_summary_picker(v,true);
