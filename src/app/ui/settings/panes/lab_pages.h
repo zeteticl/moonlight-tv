@@ -89,6 +89,10 @@ START(monitor)
     NOTE("Enable App CPU and memory in Moonlight Lab for process load, memory change and available sensors. Zone 0 may measure a different component.");
     CHECK("Quick video mode in the stream menu",quick);
     NOTE("Cycle the mode for your next connection. This selects Manual and leaves the current stream unchanged.");
+    pref_title_label(v,"Last logged connection");
+    char report[512];
+    lab_log_report(report,sizeof(report));
+    pref_desc_label(v,report,true);
 END(monitor)
 
 START(touch)

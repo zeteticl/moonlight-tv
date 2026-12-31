@@ -32,6 +32,7 @@ struct session_t {
     SDL_atomic_t cpu_pct, rss_kib, thermal, mhz;
     bool recover_pending;
     int attempts;
+    unsigned logged_runs;
     bool interrupted;
     bool quitapp;
 #if FEATURE_EMBEDDED_SHELL

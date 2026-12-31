@@ -2,33 +2,142 @@
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x); exit(1); } } while (0)
+
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+static const char *path = "lab-stream.log";
+static char buf[LAB_LOG_CAP + 1];
+
+static void read_log(void) {
+    FILE *f = fopen(path, "rb");
+    CHECK(f);
+    size_t size = fread(buf, 1, sizeof(buf), f);
+    CHECK(size && size <= LAB_LOG_CAP && !ferror(f) && feof(f));
+    buf[size] = 0;
+    CHECK(!fclose(f));
+#ifndef _WIN32
+    struct stat st;
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+#endif
+}
+
+static void send_one(lab_log_t *log, lab_window_t *w) {
+    lab_log_sample(log, w, 1000, 2, 59, 900, 7300, -1, 5, 1);
+}
+
 int main(void) {
+    // Never overwrite a pre-existing real log, even if run outside CTest.
+#ifdef _WIN32
+    char folder[64];
+    snprintf(folder, sizeof(folder), "metrics-%d", _getpid());
+    CHECK(!_mkdir(folder) && !_chdir(folder));
+#else
+    char folder[] = "metrics-XXXXXX";
+    CHECK(mkdtemp(folder) && !chdir(folder));
+#endif
     lab_log_t log = {0};
-    lab_window_t w = {.arrivals=60, .bytes=3000000, .feed_us=900, .copy_us=240, .pauses=1, .retries=2};
-    w.queued = true;
-    w.max_queue_us = 4500;
+    lab_window_t w = {.arrivals=60, .bytes=3000000, .feed_us=900, .copy_us=240, .pauses=1, .retries=2,
+                      .queued=true, .max_queue_us=4500, .cpu_pct=124, .rss_kib=56789, .temp_c=-1, .mhz=700};
     CHECK(lab_mbps(w.bytes,1000)==24 && lab_mbps(w.bytes,2000)==12 && !lab_mbps(1,0));
+    char report[512];
     for (int mask = 0; mask < 8; ++mask) {
-        lab_log_open(&log, ".", mask & 1, mask & 2, mask & 4);
-        CHECK(!!log.file == !!mask);
-        for (int i=0; i<20; ++i) lab_log_sample(&log,&w,1000,2,59,900,7300,-1,5,1);
-        if (mask) {
-            CHECK(log.written > 0 && log.written < 16384);
-            log.written = 1024 * 1024 - 1;
-            lab_log_sample(&log,&w,1000,2,59,900,7300,-1,5,1);
-            CHECK(!log.file);
+        lab_log_open(&log, ".", mask & 1, mask & 2, mask & 4, 1);
+        CHECK(lab_log_active(&log) == !!mask && !log.file);
+        send_one(&log,&w);
+        CHECK(!log.file && !log.written);
+        for (int i=1; i<20; ++i) {
+            lab_log_pump(&log);
+            send_one(&log,&w);
         }
         lab_log_close(&log);
-        if (!mask) continue;
-        FILE *f = fopen("lab-stream.log","rb");
-        CHECK(f);
-        char buf[16384] = {0};
-        CHECK(fread(buf,1,sizeof(buf)-1,f)>0);
-        fclose(f);
+        CHECK(!log.summary.failed && !lab_log_active(&log));
+        if (!mask) {
+            CHECK(!fopen(path, "rb"));
+            continue;
+        }
+        read_log();
+        CHECK(strstr(buf,"ML_END_V1 run=1 samples=20 skipped=0 drops=0"));
         CHECK(!!strstr(buf,"ML_BENCH_V1 duration_ms=1000 total=62 received=60 submitted=59 dropped=2") == !!(mask&1));
         CHECK(!!strstr(buf,"queued=1 max_wait_us=4500") == !!(mask&2));
         CHECK(!!strstr(buf,"mbps=24.000") == !!(mask&2));
-        CHECK(!!strstr(buf,"ML_PROCESS_V1") == !!(mask&4));
+        CHECK(!!strstr(buf,"ML_PROCESS_V1 duration_ms=1000 cpu_pct=124.0 rss_kib=56789") == !!(mask&4));
+        CHECK(!!strstr(buf,"ML_SENSOR_V1 zone0_c=-1 cpu0_mhz=700") == !!(mask&4));
     }
+    lab_log_open(&log,".",true,true,true,1);
+    lab_log_close(&log);
+    read_log();
+    CHECK(strstr(buf,"ML_END_V1 run=1 samples=20"));
+    lab_log_open(&log,".",false,true,false,2);
+    w.mode = 1;
+    w.warmup = true;
+    send_one(&log,&w);
+    w.warmup = false;
+    w.bytes = 250000;
+    send_one(&log,&w);
+    w.bytes = 175000;
+    send_one(&log,&w);
+    w.bytes = 25000;
+    send_one(&log,&w);
+    lab_log_close(&log);
+    read_log();
+    CHECK(strstr(buf,"ML_END_V1 run=1") && strstr(buf,"ML_SAMPLE_V1 run=2 mode=1 seq=1 elapsed_ms=1000 warmup=1"));
+    CHECK(strstr(buf,"ML_DROP_V1 before_mbps=2.000 after_mbps=1.400"));
+    CHECK(log.summary.drops==1 && log.summary.last_drop_ms==3000);
+    lab_log_describe(&log.summary,"Queued",report,sizeof(report));
+    CHECK(strstr(report,"Last at 3.0 s") && strstr(report,"Frame gaps: 2"));
+    CHECK(!strstr(report,"App CPU") && !strstr(report,"RTT") && !strstr(report,"Zone 0"));
+    lab_log_open(&log,".",true,true,true,3);
+    w.temp_c = 56;
+    w.bytes = 3000000;
+    send_one(&log,&w);
+    w.bytes = 2100000;
+    send_one(&log,&w);
+    lab_log_close(&log);
+    lab_log_describe(&log.summary,"Queued",report,sizeof(report));
+    CHECK(strstr(report,"RTT 5 ms. App CPU 124%. Zone 0 56 C.") && strstr(report,"24.00 to 16.80"));
+    lab_log_open(&log,".",true,true,true,1);
+    w.bytes = 3000000;
+    for (unsigned i=0;i<LAB_LOG_QUEUE+4;++i) send_one(&log,&w);
+    lab_log_pump(&log);
+    w.bytes = 1000000;
+    send_one(&log,&w);
+    lab_log_close(&log);
+    read_log();
+    CHECK(log.summary.samples==LAB_LOG_QUEUE+1 && log.summary.skipped==4 && !log.summary.drops);
+    CHECK(strstr(buf,"skipped=4") && !strstr(buf,"run=2"));
+    lab_log_open(&log,".",true,true,true,1);
+    for (int i=0;i<4100;i++) {
+        send_one(&log,&w);
+        lab_log_pump(&log);
+    }
+    lab_log_close(&log);
+    CHECK(!log.summary.failed && log.summary.rotations>=2);
+    read_log();
+    CHECK(!strncmp(buf,"ML_SAMPLE_V1 ",13) && !strstr(buf," seq=1 "));
+    CHECK(strstr(buf,"seq=4100 ") && strstr(buf,"ML_END_V1 run=1 samples=4100"));
+    lab_log_open(&log,"./missing",true,true,true,1);
+    send_one(&log,&w);
+    lab_log_pump(&log);
+    CHECK(log.summary.failed && !lab_log_active(&log));
+    lab_log_close(&log);
+    lab_log_describe(&log.summary,"Direct",report,sizeof(report));
+    CHECK(strstr(report,"incomplete"));
+    CHECK(!remove(path));
+#ifdef _WIN32
+    CHECK(!_chdir("..") && !_rmdir(folder));
+#else
+    CHECK(!symlink("unrelated",path));
+    lab_log_open(&log,".",true,true,true,1);
+    send_one(&log,&w);
+    lab_log_close(&log);
+    CHECK(log.summary.failed && access("unrelated",F_OK)!=0 && !unlink(path));
+    CHECK(!chdir("..") && !rmdir(folder));
+#endif
     return 0;
 }

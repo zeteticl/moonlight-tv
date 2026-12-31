@@ -31,9 +31,9 @@ static inline void lab_content(lab_grid_t *g, lv_obj_t *view, bool *values[LAB_C
                  locstr("Log frames, copy time, decoder feed time, latency and RTT each second, even with the panel closed."),
                  copy[4], copy[5]);
     lab_grid_add(g, view, 6, values[6], locstr("Bitrate history"),
-                 locstr("Log Mbps, frame gaps, decoder pauses and keyframe requests. Gaps alone do not prove packet loss."),
+                 locstr("Log Mbps, gaps and decoder pauses. After streaming, check Live Metrics for drops of 30% or more."),
                  copy[4], copy[5]);
     lab_grid_add(g, view, 7, values[7], locstr("App CPU and memory"),
-                 locstr("Log app CPU and memory. Multiple cores can exceed 100%. Live sensors show n/a if blocked."),
+                 locstr("Log app CPU, memory and available TV sensors. CPU can exceed 100% across cores."),
                  copy[4], copy[5]);
 }

@@ -36,6 +36,7 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
         if (s->interrupted || s->recover_pending || SDL_AtomicGet(&s->round_done)) break;
         SDL_UnlockMutex(s->mutex);
         uint32_t now = SDL_GetTicks();
+        vdec_log_pump();
         if (s->lab.watchdog) {
             uint32_t age = now - (uint32_t)SDL_AtomicGet(&s->last_video);
             if (age < 2500 || age > INT32_MAX) asked = false;

@@ -17,6 +17,12 @@ static void lab_test_report(int i,char *s,size_t n) {
     lab_record(&r,1000,60,0,2450000,21,5);
     lab_test_line(s,n,i,&r);
 }
+static void lab_log_report(char *s,size_t n) {
+    snprintf(s,n,"Adaptive, run 3, 1800.8 s. Logged samples: 1800. Skipped: 0.\n"
+             "Drops of at least 30%% from 2 Mbps or higher: 15. Last at 1800.8 s, "
+             "25.00 to 12.30 Mbps. Frame gaps: 4. Decoder pauses: 0. RTT 5 ms. App CPU 124%%. Zone 0 56 C.\nScene changes can also lower bitrate.\n"
+             "Older samples were removed to keep the file within 1 MiB.");
+}
 #include "lab_pages.h"
 #include "ui/streaming/lab_results.h"
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;} } while(0)

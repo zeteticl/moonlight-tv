@@ -4,27 +4,64 @@
 #include <stdio.h>
 #include <stdbool.h>
 
-typedef struct {
-    FILE *file;
-    unsigned written;
-    uint64_t last_cpu_us;
-    bool bench, history, system;
-} lab_log_t;
+#include <stdatomic.h>
+
+#define LAB_LOG_CAP (1024u * 1024u)
+#define LAB_LOG_QUEUE 16u
 
 typedef struct {
     uint64_t copy_us, feed_us, bytes;
     uint32_t arrivals, pauses, refreshes, retries;
     uint32_t max_queue_us;
     int mode, target, advised, depth, p95, p99, resets;
-    bool queued;
+    int cpu_pct, rss_kib, temp_c, mhz;
+    bool queued, warmup;
 } lab_window_t;
+
+typedef struct {
+    lab_window_t window;
+    uint64_t elapsed_ms, host_tenths;
+    uint32_t seq, skipped, ms, gaps, submitted, submit_us, rtt, variance;
+    int decoder_us;
+} lab_sample_t;
+
+typedef struct {
+    unsigned run, samples, skipped, drops, rotations;
+    int mode;
+    bool failed, history;
+    uint64_t elapsed_ms, last_drop_ms;
+    double before, after;
+    uint32_t gaps, pauses, rtt;
+    int cpu_pct, temp_c;
+} lab_log_summary_t;
+
+// Single producer (video) and single consumer (session worker). Setup and
+// close run with the producer stopped. Only the consumer touches the file.
+typedef struct {
+    atomic_uint head, tail, active;
+    lab_sample_t queue[LAB_LOG_QUEUE];
+    unsigned seq, skipped;
+    uint64_t elapsed_ms;
+    bool bench, history, system;
+    char path[1024];
+    FILE *file;
+    unsigned written, pending, prev_seq;
+    double prev_rate;
+    lab_log_summary_t summary;
+} lab_log_t;
+
+static inline bool lab_log_active(const lab_log_t *log) {
+    return atomic_load(&log->active) != 0;
+}
 
 static inline double lab_mbps(uint64_t bytes, uint32_t ms) {
     return ms ? (double)bytes * 0.008 / ms : 0;
 }
 
 void lab_read_system(uint64_t *cpu, unsigned ms, int *pct, int *rss, int *temp, int *mhz);
-void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats);
+void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats, unsigned run);
+void lab_log_pump(lab_log_t *log);
+void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, size_t size);
 void lab_log_close(lab_log_t *log);
 void lab_log_sample(lab_log_t *log, const lab_window_t *w, uint32_t ms, uint32_t gaps, uint32_t submitted,
                     uint64_t host_tenths, uint32_t submit_us, int decoder_us, uint32_t rtt, uint32_t variance);

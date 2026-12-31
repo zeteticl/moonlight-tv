@@ -2,6 +2,8 @@
 
 #include <stdbool.h>
 #include "lab_policy.h"
+void vdec_log_pump(void);
+void lab_log_report(char *buf, size_t size);
 void lab_test_start(void);
 void lab_test_report(int mode, char *buf, size_t n);
 int lab_test_completed(lab_result_t runs[LAB_MODE_COUNT]);

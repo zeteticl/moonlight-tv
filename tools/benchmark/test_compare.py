@@ -16,6 +16,24 @@ def sample(**overrides):
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_select_connection_and_exclude_warmup(self):
+        def section(run, warmup, rtt):
+            return (f"ML_SAMPLE_V1 run={run} mode=0 seq=1 elapsed_ms=1000 warmup={warmup} skipped=0\n"
+                    + sample(rtt_ms=rtt))
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "log"
+            path.write_text(section(1, 1, 95) + section(1, 0, 4) + section(2, 0, 12))
+            with self.assertRaisesRegex(ValueError, "multiple connections"):
+                summarize_run(path, 1)
+            self.assertEqual(summarize_run(path, 1, run=1)["rtt_ms"], 4)
+            self.assertEqual(summarize_run(path, 1, run=2)["rtt_ms"], 12)
+            with self.assertRaisesRegex(ValueError, "only 0"):
+                summarize_run(path, 1, run=3)
+            path.write_text("ML_SAMPLE_V1 run=bad\n" + sample())
+            with self.assertRaisesRegex(ValueError, "invalid sample header"):
+                summarize_run(path, 1)
+
     def test_parse(self):
         row = parse_line(sample())
         self.assertEqual(row["received"], 58)

@@ -78,6 +78,19 @@ void lab_last_run(int mode, char *buf, size_t size) {
     lab_summary(buf, size, mode, &snapshot);
 }
 static lab_log_t lab_log;
+static lab_log_summary_t last_log;
+
+void vdec_log_pump(void) {
+    if (lab_log_active(&lab_log)) lab_log_pump(&lab_log);
+}
+
+void lab_log_report(char *buf, size_t size) {
+    SDL_AtomicLock(&previous_lock);
+    lab_log_summary_t snapshot = last_log;
+    SDL_AtomicUnlock(&previous_lock);
+    lab_log_describe(&snapshot, lab_engine_name(snapshot.mode), buf, size);
+}
+
 // Set when SS4S_PlayerVideoFeed returns NOT_READY (decoder is in an
 // exclusive op like HDR toggle or resolution change). Consumed on the
 // next successful Feed: we ask Limelight for one IDR so the decoder
@@ -218,10 +231,7 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
         case SS4S_VIDEO_OPEN_OK: {
             metrics = (lab_window_t){0};
             lab_log_open(&lab_log, app->settings.conf_dir, session->lab.bench, session->lab.history,
-                         session->lab.system);
-            if (!lab_log.file && (session->lab.bench || session->lab.history || session->lab.system)) {
-                commons_log_warn("Session", "Unable to open local Lab log");
-            }
+                         session->lab.system, session->logged_runs + 1);
             // Let the overlay name the codec before the first once-a-second update
             struct VIDEO_STATS empty;
             memset(&empty, 0, sizeof(empty));
@@ -248,6 +258,13 @@ void vdec_delegate_cleanup() {
         SDL_AtomicUnlock(&previous_lock);
     }
     lab_log_close(&lab_log);
+    if (lab_log.summary.samples || lab_log.summary.failed) {
+        if (lab_log.summary.samples) ++session->logged_runs;
+        if (lab_log.summary.failed) commons_log_warn("Session", "Local Lab log incomplete");
+        SDL_AtomicLock(&previous_lock);
+        last_log = lab_log.summary;
+        SDL_AtomicUnlock(&previous_lock);
+    }
     SS4S_PlayerVideoClose(player);
     session = NULL;
 }
@@ -401,6 +418,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     bool visible = SDL_AtomicGet(&vdec_stats_enabled) != 0;
     lab_options_t *l = &session->lab;
     metrics.mode = l->engine;
+    metrics.warmup = warmup > 0;
     metrics.p95 = lab_percentile(&policy, 95);
     metrics.p99 = lab_percentile(&policy, 99);
     metrics.depth = policy.peak;
@@ -444,7 +462,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
         stats.graph_len = timeline_count;
         memcpy(stats.graph, timeline, timeline_count);
     }
-    if (!visible && !lab_log.file) {
+    if (!visible && !lab_log_active(&lab_log)) {
         return;
     }
     struct VIDEO_INFO info = vdec_stream_info;
@@ -456,6 +474,12 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
         // No sample yet (e.g. just re-enabled): show "not available" instead of 0 ms
         stats.avgDecoderLatency = 0;
         info.has_decoder_latency = false;
+    }
+    if (lab_log.system) {
+        metrics.cpu_pct = SDL_AtomicGet(&session->cpu_pct);
+        metrics.rss_kib = SDL_AtomicGet(&session->rss_kib);
+        metrics.temp_c = SDL_AtomicGet(&session->thermal);
+        metrics.mhz = SDL_AtomicGet(&session->mhz);
     }
     lab_log_sample(&lab_log, &metrics, delta, stats.networkDroppedFrames, stats.submittedFrames,
                    stats.hostLatency.total, stats.totalSubmitTimeUs, info.has_decoder_latency ? latencyUs : -1,

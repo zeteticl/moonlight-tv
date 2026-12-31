@@ -4,7 +4,11 @@
 #include <inttypes.h>
 #include <time.h>
 #include <string.h>
-#ifdef __linux__
+#include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -53,47 +57,153 @@ void lab_read_system(uint64_t *cpu, unsigned ms, int *pct, int *rss, int *temp, 
     *mhz = lab_read_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", 1000);
 }
 
-void lab_log_close(lab_log_t *log) {
-    if (log->file) fclose(log->file);
-    *log = (lab_log_t){0};
+static void log_error(lab_log_t *log) {
+    log->summary.failed = true;
+    atomic_store(&log->active, 0);
 }
 
-void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats) {
-    lab_log_close(log);
-    if (!dir || !(bench || history || system_stats)) return;
-    char path[1024];
-    int n = snprintf(path, sizeof(path), "%s/lab-stream.log", dir);
-    if (n <= 0 || (size_t)n >= sizeof(path)) return;
-#ifdef __linux__
-    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return;
-    log->file = fdopen(fd, "w");
-    if (!log->file) close(fd);
-#else
-    log->file = fopen(path, "wb");
-#endif
+void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats, unsigned run) {
+    memset(log, 0, sizeof(*log));
+    atomic_init(&log->active, 0);
+    atomic_init(&log->head, 0);
+    atomic_init(&log->tail, 0);
+    if (!(bench || history || system_stats)) return;
     log->bench = bench;
-    log->history = history;
+    log->summary.history = log->history = history;
     log->system = system_stats;
+    log->summary.run = run;
+    int n = dir ? snprintf(log->path, sizeof(log->path), "%s/lab-stream.log", dir) : -1;
+    if (n <= 0 || (size_t)n >= sizeof(log->path)) {
+        log_error(log);
+        return;
+    }
+    atomic_store(&log->active, 1);
+}
+
+// Defer replacement until the first complete sample. Empty connections and
+// disabled logging leave the last useful file alone.
+static bool open_file(lab_log_t *log, bool append) {
+#ifdef _WIN32
+    log->file = fopen(log->path, append ? "rb+" : "wb+");
+#else
+    int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    int fd = open(log->path, append ? flags : flags | O_CREAT, 0600);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        st.st_uid != geteuid() || fchmod(fd, 0600) || (!append && ftruncate(fd, 0))) {
+        close(fd);
+        return false;
+    }
+    log->file = fdopen(fd, "r+");
+    if (!log->file) close(fd);
+#endif
+    if (!log->file || fseek(log->file, 0, SEEK_END)) return false;
+    long size = ftell(log->file);
+    if (size < 0 || size > (long)LAB_LOG_CAP) return false;
+    log->written = (unsigned)size;
+    return true;
+}
+
+// Keep the newest half, starting at a whole sample. Never truncate the
+// existing log on a failed copy. The temporary file is private and exclusive.
+static bool compact(lab_log_t *log) {
+    if (fflush(log->file) || fseek(log->file, -(long)(LAB_LOG_CAP / 2), SEEK_END)) return false;
+    char tmp[sizeof(log->path) + 16];
+#ifdef _WIN32
+    snprintf(tmp, sizeof(tmp), "%s.%lu", log->path, (unsigned long)GetCurrentProcessId());
+    FILE *out = fopen(tmp, "wbx");
+    if (!out) return false;
+#else
+    snprintf(tmp, sizeof(tmp), "%s.XXXXXX", log->path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) return false;
+    FILE *out = fdopen(fd, "w");
+    if (!out) {
+        close(fd);
+        remove(tmp);
+        return false;
+    }
+#endif
+    char line[1024];
+    bool copying = false, ok = true;
+    while (fgets(line, sizeof(line), log->file)) {
+        if (!strncmp(line, "ML_SAMPLE_V1 ", 13)) copying = true;
+        if (copying && fputs(line, out) == EOF) {
+            ok = false;
+            break;
+        }
+    }
+    if (ferror(log->file) || !copying) ok = false;
+    if (fclose(out)) ok = false;
+    if (fclose(log->file)) ok = false;
+    log->file = NULL;
+#ifdef _WIN32
+    if (ok) ok = MoveFileExA(tmp, log->path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    if (ok) ok = rename(tmp, log->path) == 0;
+#endif
+    if (!ok) {
+        remove(tmp);
+        return false;
+    }
+    ++log->summary.rotations;
+    return open_file(log, true);
+}
+
+static bool write_record(lab_log_t *log, const char *out, size_t size, bool flush) {
+    if (!log->file && !open_file(log, log->summary.run > 1)) return false;
+    if (size > LAB_LOG_CAP - log->written && !compact(log)) return false;
+    if (fwrite(out, 1, size, log->file) != size) return false;
+    log->written += (unsigned)size;
+    if (++log->pending >= 5 || flush) {
+        if (fflush(log->file)) return false;
+        log->pending = 0;
+    }
+    return true;
 }
 
 void lab_log_sample(lab_log_t *log, const lab_window_t *w, uint32_t ms, uint32_t gaps, uint32_t submitted,
                     uint64_t host_tenths, uint32_t submit_us, int decoder_us, uint32_t rtt, uint32_t variance) {
-    if (!log->file || !ms) return;
-    char out[1024];
+    if (!ms || !lab_log_active(log)) return;
+    ++log->seq;
+    log->elapsed_ms += ms;
+    unsigned head = atomic_load_explicit(&log->head, memory_order_relaxed);
+    if (head - atomic_load_explicit(&log->tail, memory_order_acquire) >= LAB_LOG_QUEUE) {
+        ++log->skipped;
+        return;
+    }
+    log->queue[head % LAB_LOG_QUEUE] = (lab_sample_t){
+        .window = *w, .seq = log->seq, .elapsed_ms = log->elapsed_ms, .skipped = log->skipped,
+        .ms = ms, .gaps = gaps, .submitted = submitted, .host_tenths = host_tenths,
+        .submit_us = submit_us, .decoder_us = decoder_us, .rtt = rtt, .variance = variance
+    };
+    atomic_store_explicit(&log->head, head + 1, memory_order_release);
+}
+
+static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
+    const lab_window_t *w = &s->window;
+    double rate = lab_mbps(w->bytes, s->ms);
+    bool drop = log->history && !w->warmup && log->prev_seq + 1 == s->seq &&
+                log->prev_rate >= 2.0 && rate * 10.0 <= log->prev_rate * 7.0;
+    uint32_t ms = s->ms, gaps = s->gaps;
+    lab_log_summary_t *summary = &log->summary;
+    char out[1536];
     int n = 0;
 #define APPEND(...) do { \
     int count = snprintf(out + n, sizeof(out) - n, __VA_ARGS__); \
-    if (count < 0 || (size_t)count >= sizeof(out) - n) return; \
+    if (count < 0 || (size_t)count >= sizeof(out) - n) return false; \
     n += count; \
 } while (0)
+    APPEND("ML_SAMPLE_V1 run=%u mode=%d seq=%u elapsed_ms=%" PRIu64 " warmup=%d skipped=%u\n",
+           summary->run, w->mode, s->seq, s->elapsed_ms, (int)w->warmup, s->skipped);
     // V1 counts every decode unit, including repeats that reached the decoder.
     if (log->bench) {
         APPEND("ML_BENCH_V1 duration_ms=%u total=%" PRIu64 " received=%u submitted=%u dropped=%u "
                "host_01ms=%" PRIu64 " submit_us=%u decoder_us=%d rtt_ms=%u rtt_var_ms=%u "
                "tv_copy_us=%" PRIu64 " tv_feed_us=%" PRIu64 "\n",
-               ms, (uint64_t)w->arrivals + gaps, w->arrivals, submitted, gaps,
-               host_tenths, submit_us, decoder_us, rtt, variance, w->copy_us, w->feed_us);
+               ms, (uint64_t)w->arrivals + gaps, w->arrivals, s->submitted, gaps,
+               s->host_tenths, s->submit_us, s->decoder_us, s->rtt, s->variance, w->copy_us, w->feed_us);
     }
     if (log->history) {
         APPEND("ML_LAB_V2 mode=%d target_kbps=%d advised_kbps=%d depth=%d p95_ms=%d p99_ms=%d resets=%d\n",
@@ -102,17 +212,86 @@ void lab_log_sample(lab_log_t *log, const lab_window_t *w, uint32_t ms, uint32_t
                "decoder_idr=%u loss_idr=%u queued=%d max_wait_us=%u\n", ms, w->bytes, lab_mbps(w->bytes, ms), gaps,
                w->pauses, w->refreshes, w->retries, (int)w->queued, w->max_queue_us);
     }
+    if (drop) {
+        APPEND("ML_DROP_V1 before_mbps=%.3f after_mbps=%.3f gaps=%u not_ready=%u depth=%d\n",
+               log->prev_rate, rate, gaps, w->pauses, w->depth);
+    }
     if (log->system) {
-        uint64_t now = cpu_us();
-        double cpu = log->last_cpu_us && now >= log->last_cpu_us ?
-                     (double)(now - log->last_cpu_us) / (10.0 * ms) : -1.0;
-        log->last_cpu_us = now;
-        APPEND("ML_PROCESS_V1 duration_ms=%u cpu_pct=%.1f rss_kib=%ld\n", ms, cpu, resident_kib());
+        APPEND("ML_PROCESS_V1 duration_ms=%u cpu_pct=%.1f rss_kib=%d\n", ms, (double)w->cpu_pct, w->rss_kib);
+        APPEND("ML_SENSOR_V1 zone0_c=%d cpu0_mhz=%d\n", w->temp_c, w->mhz);
     }
 #undef APPEND
-    if (log->written + n > 1024 * 1024 || fwrite(out, 1, n, log->file) != (size_t)n || fflush(log->file)) {
-        lab_log_close(log);
+    bool urgent = drop || !summary->samples || (log->history && (gaps || w->pauses));
+    if (!write_record(log, out, (size_t)n, urgent)) return false;
+    ++summary->samples;
+    summary->elapsed_ms = s->elapsed_ms;
+    summary->mode = w->mode;
+    if (drop) {
+        ++summary->drops;
+        summary->last_drop_ms = s->elapsed_ms;
+        summary->before = log->prev_rate;
+        summary->after = rate;
+        summary->gaps = gaps;
+        summary->pauses = w->pauses;
+        summary->rtt = log->bench ? s->rtt : 0;
+        summary->cpu_pct = log->system ? w->cpu_pct : -1;
+        summary->temp_c = log->system ? w->temp_c : -1;
+    }
+    log->prev_rate = w->warmup ? 0 : rate;
+    log->prev_seq = s->seq;
+    return true;
+}
+
+void lab_log_pump(lab_log_t *log) {
+    unsigned head = atomic_load_explicit(&log->head, memory_order_acquire);
+    unsigned tail = atomic_load_explicit(&log->tail, memory_order_relaxed);
+    while (tail != head && lab_log_active(log)) {
+        lab_sample_t sample = log->queue[tail % LAB_LOG_QUEUE];
+        atomic_store_explicit(&log->tail, ++tail, memory_order_release);
+        if (!write_sample(log, &sample)) log_error(log);
+    }
+}
+
+void lab_log_close(lab_log_t *log) {
+    lab_log_pump(log);
+    lab_log_summary_t *s = &log->summary;
+    s->skipped = log->skipped;
+    s->elapsed_ms = log->elapsed_ms;
+    if (s->samples && lab_log_active(log)) {
+        char end[160];
+        int n = snprintf(end, sizeof(end), "ML_END_V1 run=%u samples=%u skipped=%u drops=%u\n",
+                         s->run, s->samples, s->skipped, s->drops);
+        if (n < 0 || (size_t)n >= sizeof(end) || !write_record(log, end, (size_t)n, true)) log_error(log);
+    }
+    if (log->file && fclose(log->file)) log_error(log);
+    log->file = NULL;
+    atomic_store(&log->active, 0);
+}
+
+void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, size_t size) {
+    if (s->failed) {
+        snprintf(buf, size, "Log incomplete. Check free space and write access on the TV, then try again.");
         return;
     }
-    log->written += n;
+    if (!s->samples) {
+        snprintf(buf, size, "Turn on Bitrate history in Moonlight Lab. End a stream to see its summary here until you exit the app.");
+        return;
+    }
+    char detail[320];
+    if (!s->history) {
+        snprintf(detail, sizeof(detail), "Enable Bitrate history in Moonlight Lab to flag sudden drops.");
+    } else if (!s->drops) {
+        snprintf(detail, sizeof(detail), "No drops of 30%% or more between consecutive samples starting at 2 Mbps or higher.");
+    } else {
+        char rtt[32] = "", cpu[32] = "", zone[32] = "";
+        if (s->rtt) snprintf(rtt, sizeof(rtt), " RTT %u ms.", s->rtt);
+        if (s->cpu_pct >= 0) snprintf(cpu, sizeof(cpu), " App CPU %d%%.", s->cpu_pct);
+        if (s->temp_c >= 0) snprintf(zone, sizeof(zone), " Zone 0 %d C.", s->temp_c);
+        snprintf(detail, sizeof(detail), "Drops of at least 30%% from 2 Mbps or higher: %u. Last at %.1f s, "
+                 "%.2f to %.2f Mbps. Frame gaps: %u. Decoder pauses: %u.%s%s%s\nScene changes can also lower bitrate.",
+                 s->drops, s->last_drop_ms / 1000., s->before, s->after, s->gaps, s->pauses, rtt, cpu, zone);
+    }
+    snprintf(buf, size, "%s, run %u, %.1f s. Logged samples: %u. Skipped: %u.\n%s%s",
+             mode, s->run, s->elapsed_ms / 1000., s->samples, s->skipped, detail,
+             s->rotations ? "\nOlder samples were removed to keep the file within 1 MiB." : "");
 }

@@ -4,10 +4,10 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 1.0.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 1.0.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 2.1.1 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 2.1.1 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
-Both variants now use Lab release number **1.0.0**. Main shares an ID with 1.6.38 and reports a lower version. Do not assume that webOS will accept the downgrade or retain data. Never uninstall to force the update. The independent package uses a different ID from Main, requires separate pairing and shares the version number of an older experiment. Verify the package hash and check for the new video options. Keep all pairing files on the TV.
+Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
 
@@ -19,7 +19,7 @@ The Lab page has two fixed columns. Move between them with Left and Right, use U
 
 The webOS input path accepts a single finger in menus. During a stream, a host advertising native touch receives up to ten separate contacts. Other hosts get one absolute mouse pointer with press, drag and release. View-only mode prevents forwarding touches. An open overlay handles input locally. Opening it also cancels held remote contacts.
 
-Select **Fast menus** to read the mean and maximum of the last 32 menu input-to-frame observations when available. Measurements run from the SDL event timestamp of a direction press or finger down through return from the next SDL present call. Another press before that frame replaces the pending observation. Delays over two seconds are excluded. Display scan-out, network and game latency are outside this measurement. Toggling Fast menus clears the history. Samples stay in RAM without coordinates or button codes.
+Focus a tile on **Moonlight Lab** to see average, P95 and maximum menu latency over up to 32 recent observations. Measurements run from the first pending direction press or finger down to return from the next SDL present call. Further events can share that frame. This excludes panel scan-out, network and game latency. Samples stay in RAM without touch coordinates or button codes.
 
 ## Settings → Moonlight Lab
 
@@ -27,14 +27,14 @@ Close Settings to save. Reopen Settings to apply menu changes. Streaming options
 
 | Setting | Default | What changes |
 | --- | --- | --- |
-| Fast menus | On | Skip sidebar slides and cover zoom, snap to focused settings, schedule refresh on direction presses and avoid repeat cursor requests. |
+| Fast navigation | On | Hold a direction to skip page previews. Press OK to open the highlighted page. |
 | Keyframe retry limit | On | During one loss episode, send the first request immediately, then wait at least 200 ms between loss retries. Turning this off restores the unthrottled retry path. |
 | Unique frame count | On | The overlay omits duplicate and late frame numbers from received FPS. Off counts every arrival. Both modes protect the gap calculation against wraparound. |
 | Decoder recovery | On | After the decoder was busy, skip the extra request if the first accepted frame is already a keyframe. Off asks again. |
 | Video bitrate | On | Open the performance panel to see compressed video Mbps next to received FPS. |
-| Benchmark #640 | Off | Collect raw frame counts, copy and feed call times, network round trips and available latency data, even with the panel closed. |
+| Stream logging (#640) | Off | Collect raw frame counts, copy and feed call times, network round trips and available latency data, even with the panel closed. |
 | Bitrate history | Off | Record video bytes, Mbps, frame-number gaps, decoder pauses and keyframe requests. |
-| App CPU and memory | Off | Record Lab process CPU and resident memory. More than one fully occupied CPU core can yield a value above 100%. |
+| App CPU and memory | Off | Record Lab process CPU, resident memory and available TV sensors. More than one fully occupied CPU core can yield a value above 100%. |
 
 ## Additional settings in 1.0.0
 
@@ -52,18 +52,24 @@ The connection warning now passes through per-session state. Only the UI thread 
 
 ## Investigate a quality change
 
-1. Enable the three logs. Use the same resolution, target bitrate, codec, game scene and camera movement in each run. Keep the host and network settings fixed.
+1. Under **Settings → Moonlight Lab**, enable **Stream logging**, **Bitrate history** and **App CPU and memory**. Use the same resolution, target bitrate, codec, game scene and camera movement in each run. Keep the host and network settings fixed.
 2. Note the time of any visible breakup. Repeat the same camera movement each minute. Static scenes can use fewer bits without losing quality.
-3. Use the developer connection to copy only `conf-lab/lab-stream.log` from Lab or `conf/lab-stream.log` from Main before starting the next logged stream. Do not share the entire configuration directory.
+3. End the stream and open **Settings → Live Metrics → Last logged connection**. The in-memory summary covers the latest logged connection until you exit the app. If your developer account can read the private log, copy only `conf-lab/lab-stream.log` from Lab or `conf/lab-stream.log` from Main before starting the next logged stream. Do not share the entire configuration directory.
 4. Change one option at a time. Try the keyframe limit first if the picture freezes after gaps, or the decoder refresh setting if the problem follows a resolution or HDR transition.
 
-Each logged stream replaces the previous log at video open. The file stops growing at 1 MiB. All logging is local and opt-in. The Lab log contains numerical measurements only. Turning logging off leaves the last file in place. A sample covers roughly one second of arriving video. Long stalls delay the next report and a final incomplete window is omitted.
+Logging is local and opt-in. The log contains numeric diagnostics with relative timestamps. It excludes video, audio, device addresses, names and credentials. Turning logging off leaves the existing file alone. A new session starts a fresh file on the first complete sample. Automatic retries and Auto Test rounds in that session append to the same file. At the 1 MiB limit the worker copies roughly the newest half to a private temporary file, then replaces the log. This takes about 512 KiB of temporary space. Long stalls delay the next sample. The final incomplete window is omitted.
+
+The video thread queues up to 16 samples. The session worker flushes on the first sample, every five buffered samples, on bitrate alerts, gaps or decoder pauses recorded by Bitrate history, and at normal shutdown. A crash can lose unflushed samples. Queue overflow skips log samples without waiting. A failed write stops logging for that connection and the summary warns that the log is incomplete.
+
+- `ML_SAMPLE_V1` groups the following records by connection number, mode (0 Direct, 1 Queued, 2 Adaptive, 3 Low delay, 4 Smooth), sequence and elapsed milliseconds. Elapsed time restarts per connection. The cumulative `skipped` counter counts missing log samples. `ML_END_V1` records totals for the connection including samples since rotated out.
+- `ML_DROP_V1` flags a fall of at least 30% between two consecutive measured windows when the first was at least 2 Mbps. For example, 24 to 16.8 Mbps qualifies. Warm-up and skipped windows break the comparison. This is a diagnostic threshold. A quiet scene alone can lower bitrate.
+- `ML_SENSOR_V1` records thermal zone 0 in degrees Celsius and CPU 0 frequency in MHz where accessible. Missing values use -1. These and the process figures are the most recent worker readings, so they may lag the video by a sample or more. Zone 0 may monitor another component. Correlation with a drop cannot establish thermal throttling.
 
 - `ML_VIDEO_V1` reports compressed video Mbps as bytes × 0.008 / elapsed milliseconds. For example, 3,000,000 bytes over 1,000 ms gives 24 Mbps. This excludes audio and transport overhead. Gaps can include frames withheld during recovery. A gap by itself cannot identify a Wi-Fi problem. `loss_idr` counts requests at the retry site. `decoder_idr` counts refreshes on resume or explicit decoder request.
 - `ML_PROCESS_V1` reports process CPU time divided by elapsed time and RSS in KiB. A negative number means no measurement, including CPU usage in the first window. These counters cannot establish temperature or thermal throttling.
 - `ML_BENCH_V1` follows [upstream PR #640](https://github.com/mariotaku/moonlight-tv/pull/640) from [repparw at 0635307](https://github.com/repparw/moonlight-tv/tree/063530714eb5b39256e8a3ba2b3815670332d2f2). The parser and tests in `tools/benchmark` are adapted from that revision. Lab selects telemetry at runtime. V1 counts decoder input units including repeats for consistency with the original parser. The optional unique-frame filter applies to the overlay. Decoder submissions can differ from actual panel refreshes. Decoder latency of -1 means unavailable. The V1 host average divides by all received units, while the overlay uses only valid latency reports.
 
-For a single recorded run with at least 20 benchmark windows, use the following from the project root.
+For one connection with at least 20 benchmark windows, run the following from the project root. For a multi-connection log, pass the desired number as `summarize_run("lab-stream.log", run=2)` or `--run 2` in the comparison CLI. Warm-up windows are excluded. The parser refuses to combine multiple connections automatically.
 
 ```sh
 python3 -c "import sys; sys.path.insert(0,'tools/benchmark'); from compare import summarize_run; print(summarize_run('lab-stream.log'))"
@@ -84,13 +90,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_1.0.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_2.1.1_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_1.0.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_2.1.1_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

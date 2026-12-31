@@ -51,9 +51,29 @@ def parse_line(line):
     return row
 
 
-def summarize_run(path, min_samples=20):
+def summarize_run(path, min_samples=20, *, run=None):
+    """Select one connection. Legacy V1 files count as a single run."""
     rows = []
+    selected = run
+    current = 1
+    warmup = False
     for line_no, line in enumerate(Path(path).read_text(errors="replace").splitlines(), 1):
+        if line.startswith("ML_SAMPLE_V1 "):
+            match = re.fullmatch(r"ML_SAMPLE_V1 run=([1-9]\d*) mode=\d+ seq=\d+ elapsed_ms=\d+ "
+                                 r"warmup=([01]) skipped=\d+", line)
+            if not match:
+                raise ValueError(f"{path}:{line_no}: invalid sample header")
+            current, warmup = int(match[1]), match[2] == "1"
+        if MARKER not in line:
+            continue
+        if selected is None:
+            selected = current
+        if current != selected:
+            if run is None:
+                raise ValueError(f"{path}: multiple connections, select one with run= or --run")
+            continue
+        if warmup:
+            continue
         try:
             row = parse_line(line)
         except ValueError as exc:
@@ -85,8 +105,8 @@ def summarize_run(path, min_samples=20):
     }
 
 
-def aggregate(paths, min_samples):
-    return [summarize_run(path, min_samples) for path in paths]
+def aggregate(paths, min_samples, run=None):
+    return [summarize_run(path, min_samples, run=run) for path in paths]
 
 
 def value_of(runs, key):
@@ -130,6 +150,7 @@ def main(argv=None):
     parser.add_argument("--candidate-sha", required=True)
     parser.add_argument("--base", nargs="+", required=True, type=Path, metavar="LOG")
     parser.add_argument("--candidate", nargs="+", required=True, type=Path, metavar="LOG")
+    parser.add_argument("--run", type=int, help="Connection number from ML_SAMPLE_V1 in each file")
     parser.add_argument("--min-runs", type=int, default=5)
     parser.add_argument("--min-windows", type=int, default=20)
     parser.add_argument("--output", type=Path, help="Write Markdown to this path")
@@ -140,8 +161,8 @@ def main(argv=None):
         args.base_sha == args.candidate_sha):
         parser.error("require equal-length baseline/candidate runs, distinct SHAs and positive minimums")
     try:
-        baseline = aggregate(args.base, args.min_windows)
-        candidate = aggregate(args.candidate, args.min_windows)
+        baseline = aggregate(args.base, args.min_windows, args.run)
+        candidate = aggregate(args.candidate, args.min_windows, args.run)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     results = compare(baseline, candidate)
