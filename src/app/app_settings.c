@@ -138,6 +138,9 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->lab.queued_video = false;
     config->lab.pin_stats = false;
     config->lab.fast_ui = true;
+    config->lab.trace = false;
+    config->lab.idle_stream = true;
+    config->lab.catchup = true;
     config->lab.system = false;
     config->lab.history = false;
     config->lab.bench = false;
@@ -275,6 +278,9 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "lab_queued_video", config->lab.engine == 1);
     ini_write_bool(fp, "lab_pin_stats", config->lab.pin_stats);
     ini_write_bool(fp, "lab_fast_ui", config->lab.fast_ui);
+    ini_write_bool(fp, "lab_idle_stream", config->lab.idle_stream);
+    ini_write_bool(fp, "lab_trace", config->lab.trace);
+    ini_write_bool(fp, "lab_catchup", config->lab.catchup);
     ini_write_bool(fp, "lab_system", config->lab.system);
     ini_write_bool(fp, "lab_history", config->lab.history);
     ini_write_bool(fp, "lab_bench", config->lab.bench);
@@ -631,6 +637,12 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         config->lab.bench = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_history")) {
         config->lab.history = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_idle_stream")) {
+        config->lab.idle_stream = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_trace")) {
+        config->lab.trace = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_catchup")) {
+        config->lab.catchup = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_system")) {
         config->lab.system = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("syskey_capture")) {

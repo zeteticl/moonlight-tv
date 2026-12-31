@@ -24,6 +24,9 @@ typedef struct {
     uint64_t last_submit, last_arrival;
     uint32_t last_flush, early, backlog, histogram[101], intervals, peak, resets;
     int clean, poor;
+    bool catchup;
+    int last_depth;
+    uint64_t last_wait;
 } lab_policy_t;
 
 // Bounded slack on the decoder worker only. Receive callbacks never sleep.
@@ -33,7 +36,12 @@ static inline int lab_schedule(lab_policy_t *p, int mode, int fps, int pending, 
     if (mode < LAB_ADAPT || mode >= LAB_RUST || fps < 1 || fps > 240) return 0;
     int period = 1000000 / fps;
     int limit = mode == LAB_LOW ? 3 : mode == LAB_SMOOTH ? 10 : 6;
-    if (pending >= limit && wait > (uint64_t)period * limit) p->backlog++;
+    // A burst can leave several old frames already draining at full speed.
+    // Restarting the dependency chain here turns a short delay into an IDR wait.
+    bool draining = p->catchup && pending < p->last_depth && wait < p->last_wait;
+    p->last_depth = pending;
+    p->last_wait = wait;
+    if (!draining && pending >= limit && wait > (uint64_t)period * limit) p->backlog++;
     else p->backlog = 0;
     if (!key && p->backlog >= 3 && ticks - p->last_flush >= 4000) {
         p->last_flush = ticks;
@@ -114,6 +122,7 @@ typedef struct {
     int status, error, budget;
     unsigned cpu_n,decoder_n,rec_n,pauses,overflows,stalls;
     unsigned late, slow_windows, peak_handoff_us;
+    unsigned gaps50, longest_us;
     uint64_t cpu_sum,decoder_sum,rec_sum,p99sum;
     int first_slow;
     lab_span_t start,end;
@@ -319,6 +328,10 @@ static inline void lab_test_line(char *buf, size_t n, int mode, const lab_result
              lab_engine_name(mode),lab_index(r),r->submitted*1000./r->elapsed,
              r->bytes*.008/r->elapsed,rtt,
              r->submit_us/(1000.*r->submitted),r->gaps,(double)r->p95sum/r->seconds,(double)r->p99sum/r->seconds);
+    if (r->longest_us && n && strlen(buf)<n) {
+        size_t written=strlen(buf);
+        snprintf(buf+written,n-written,"\nLongest gap %.1f ms   Over 50 ms %u",r->longest_us/1000.,r->gaps50);
+    }
 }
 static inline void lab_summary(char *buf, size_t n, int mode, const lab_result_t *r) {
     if (!r->seconds || !r->elapsed) {

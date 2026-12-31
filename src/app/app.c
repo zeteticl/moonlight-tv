@@ -143,6 +143,8 @@ void app_deinit(app_t *app) {
     commons_logging_deinit();
 }
 
+// Only SDL_FilterEvents on the main thread touches this timestamp.
+static uint32_t last_stream_input;
 void app_run_loop(app_t *app) {
     uint32_t start = SDL_GetTicks();
     app_process_events(app);
@@ -153,8 +155,10 @@ void app_run_loop(app_t *app) {
     lv_app_batch_end();
     uint32_t age = app->ui.disp ? lv_disp_get_inactive_time(app->ui.disp) : UINT32_MAX;
     opts=menu_current(); // A timer may have ended the trial.
-    SDL_Delay(menu_wait_ms(opts->menu_mode, app->session != NULL ||
-                           !opts->dynamic_poll, age, SDL_GetTicks() - start));
+    uint32_t now = SDL_GetTicks();
+    if (!app->session) last_stream_input = now;
+    SDL_Delay(app->session ? stream_wait_ms(opts->idle_stream, now-last_stream_input, now-start)
+                           : menu_wait_ms(opts->menu_mode, !opts->dynamic_poll, age, now-start));
 }
 
 static void cancel_screen_input(app_t *app) {
@@ -283,6 +287,7 @@ static int app_event_filter(void *userdata, SDL_Event *event) {
         case SDL_CONTROLLERTOUCHPADUP:
         case SDL_CONTROLLERSENSORUPDATE:
         case SDL_TEXTINPUT: {
+            if (app->session) last_stream_input = SDL_GetTicks();
             if (!app_ui_is_opened(&app->ui) && app->session != NULL) {
                 session_handle_input_event(app->session, event);
                 return 0;
@@ -292,6 +297,7 @@ static int app_event_filter(void *userdata, SDL_Event *event) {
         case SDL_FINGERDOWN:
         case SDL_FINGERUP:
         case SDL_FINGERMOTION: {
+            if (app->session) last_stream_input = SDL_GetTicks();
 #ifdef TARGET_WEBOS
             if (event->tfinger.touchId == SDL_MOUSE_TOUCHID) return 0;
             if (app->session && session_handle_input_event(app->session, event)) return 0;

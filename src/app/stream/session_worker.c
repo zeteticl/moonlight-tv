@@ -6,6 +6,7 @@
 #include "rust_engine.h"
 #endif
 #include "video/idr_retry.h"
+#include "video/lab_packet.h"
 #include "session_priv.h"
 #include "app.h"
 #include "backend/pcmanager/priv.h"
@@ -284,6 +285,7 @@ start_stream:
     ml_lab_limit(session->lab.idr_limit);
     ml_lab_fixed(session->lab.rate_mode==2);
     (void)ml_lab_rtp_bytes();
+    lab_begin_rx(&ml_rx, session->lab.trace && session->lab.engine < LAB_RUST);
 #endif
     // Keep the callback template immutable across A/B runs. Without DIRECT_SUBMIT
     // common-c uses its own bounded queue, decoder thread and shutdown protocol.

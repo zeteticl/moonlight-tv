@@ -4,12 +4,15 @@
 #include <stdio.h>
 #include <stdbool.h>
 
-#include <stdatomic.h>
+#include "lab_packet.h"
 
 #define LAB_LOG_CAP (1024u * 1024u)
 #define LAB_LOG_QUEUE 16u
 
 typedef struct {
+    lab_timing_t timing;
+    lab_rx_window_t rx;
+    bool trace, have_rx;
     uint64_t copy_us, feed_us, bytes;
     uint32_t arrivals, pauses, refreshes, retries;
     uint32_t max_queue_us;
@@ -36,6 +39,8 @@ typedef struct {
 
 typedef struct {
     unsigned run, samples, skipped, drops, rotations;
+    unsigned gaps33, gaps50, gaps100, max_gap;
+    bool timing;
     int mode;
     bool failed, history;
     uint64_t elapsed_ms, last_drop_ms;
@@ -68,7 +73,7 @@ static inline double lab_mbps(uint64_t bytes, uint32_t ms) {
 }
 
 void lab_read_system(uint64_t *cpu, unsigned ms, int *pct, int *rss, int *temp, int *mhz);
-void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats, unsigned run);
+void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats, bool trace, unsigned run);
 void lab_log_pump(lab_log_t *log);
 void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, size_t size);
 void lab_log_close(lab_log_t *log);

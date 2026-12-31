@@ -39,6 +39,7 @@ static bool guard_active;
 static video_sequence_t sequence;
 static lab_window_t metrics;
 static lab_policy_t policy;
+static lab_clock_t accepted;
 static lab_result_t result, previous[LAB_MODE_COUNT];
 static SDL_SpinLock previous_lock;
 static lab_result_t comparisons[LAB_MODE_COUNT];
@@ -64,11 +65,11 @@ void lab_test_start(lab_options_t *l) {
             l->plan_len=2;
             l->test_seconds=900;
         }
-    } else if (l->suite==2) {
+    } else if (l->suite==2 || l->suite==3) {
         if (l->engine>=0 && l->engine<LAB_MODE_COUNT) {
             l->plan[l->plan_len++]=l->engine;
             if (l->engine>=LAB_RUST) n=LAB_MODE_COUNT;
-            l->test_seconds=1800;
+            l->test_seconds=l->suite==3 ? 600 : 1800;
         }
     } else for(int i=0;i<n;i++) l->plan[l->plan_len++]=i;
     if (l->plan_len) {
@@ -171,6 +172,10 @@ void vdec_stats_set_enabled(bool enabled) {
     SDL_AtomicSet(&vdec_stats_enabled, enabled ? 1 : 0);
 }
 
+bool vdec_stats_visible(void) {
+    return SDL_AtomicGet(&vdec_stats_enabled) != 0;
+}
+
 int vdec_stats_epoch(void) {
     return SDL_AtomicGet(&vdec_stats_epoch_value);
 }
@@ -237,7 +242,8 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
     vdec_stream_format = videoFormat;
     vdec_stream_info.format = video_format_name(videoFormat);
     sequence = (video_sequence_t) {0};
-    policy = (lab_policy_t){.last_flush = SDL_GetTicks()};
+    policy = (lab_policy_t){.last_flush = SDL_GetTicks(), .catchup = session->lab.catchup};
+    accepted = (lab_clock_t){0};
     result = (lab_result_t){.width=width, .height=height, .fps=redrawRate};
     result.target_kbps=session->config.stream.bitrate;
     result.audio_mode=session->lab.audio_queue;
@@ -307,7 +313,7 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
         case SS4S_VIDEO_OPEN_OK: {
             metrics = (lab_window_t){.key_delay=-1};
             lab_log_open(&lab_log, app->settings.conf_dir, session->lab.bench, session->lab.history,
-                         session->lab.system, session->logged_runs + 1);
+                         session->lab.system, session->lab.trace, session->logged_runs + 1);
             // Let the overlay name the codec before the first once-a-second update
             struct VIDEO_STATS empty;
             memset(&empty, 0, sizeof(empty));
@@ -360,12 +366,15 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     uint64_t queued = decodeUnit->enqueueTimeUs;
     if (!queued || queued > began) queued = began;
     uint64_t age = began - queued;
+    uint32_t ticksms = SDL_GetTicks();
     int pause = lab_schedule(&policy, session->lab.engine, session->config.stream.fps, pending,
-                             began, age, SDL_GetTicks(), decodeUnit->frameType == FRAME_TYPE_IDR);
+                             began, age, ticksms, decodeUnit->frameType == FRAME_TYPE_IDR);
     if (pause < 0) {
         if (!gap_started) gap_started=last_submit_ms;
         return DR_NEED_IDR;
     }
+    pause = lab_catchup(&accepted, pause, session->config.stream.fps, began, age, pending,
+                        policy.catchup && session->lab.engine >= LAB_ADAPT && session->lab.engine < LAB_RUST);
     if (guard_active) pause = lab_guard_pause(pause, guard_hold, age);
     if (pause > 0) SDL_Delay((unsigned)pause);
     policy.last_submit = pause ? LiGetMicroseconds() : began;
@@ -391,7 +400,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         buffer = new_buffer;
         buffer_size = new_size;
     }
-    uint32_t ticksms = SDL_GetTicks();
+    if (pause) ticksms = SDL_GetTicks();
     if (!sequence.started) {
         vdec_temp_stats.measurementStartTimestamp = ticksms;
     }
@@ -405,6 +414,10 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
 #ifdef ML_LAB_IDR
         metrics.retries = ml_lab_requests();
         metrics.rtp_bytes=ml_lab_rtp_bytes();
+        if (ml_rx.enabled) {
+            metrics.have_rx = true;
+            metrics.rx = lab_take_rx(&ml_rx);
+        }
 #endif
 #ifdef ML_DUAL_CORE
         if (session->lab.engine>=LAB_RUST) {
@@ -450,7 +463,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     }
 
     host_latency_add(&vdec_temp_stats.hostLatency, decodeUnit->frameHostProcessingLatency);
-    if (decodeUnit->enqueueTimeUs >= decodeUnit->receiveTimeUs)
+    if (decodeUnit->receiveTimeUs && decodeUnit->enqueueTimeUs >= decodeUnit->receiveTimeUs)
         vdec_temp_stats.totalReassemblyTimeUs += (uint32_t)(decodeUnit->enqueueTimeUs - decodeUnit->receiveTimeUs);
     uint64_t copy_start = lab_log.bench && !borrow ? LiGetMicroseconds() : 0;
     size_t length = (size_t)decodeUnit->fullLength;
@@ -491,6 +504,12 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
 #endif
             if(delay<=INT32_MAX) metrics.key_delay=(int)delay;
         }
+        if (session->lab.trace || session->lab.auto_test || session->lab.compare) {
+            lab_accepted(&accepted, &metrics.timing, (unsigned)decodeUnit->frameNumber,
+                         decodeUnit->receiveTimeUs, decodeUnit->enqueueTimeUs, began, feed_start,
+                         finished, decodeUnit->frameHostProcessingLatency, (unsigned)length,
+                         (unsigned)session->config.stream.fps);
+        } else accepted.last_ok = finished;
         last_submit_ms=SDL_GetTicks();
         if (gap_started) {
             metrics.recovered_ms+=last_submit_ms-gap_started;
@@ -561,6 +580,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
         metrics.temp_c = SDL_AtomicGet(&session->thermal);
         metrics.mhz = SDL_AtomicGet(&session->mhz);
     }
+    metrics.trace = l->trace;
     metrics.mode = l->engine;
     metrics.guard_60 = guard_active;
     metrics.target_fps = session->config.stream.fps;
@@ -628,6 +648,7 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     if (warmup > 0) {
         if (--warmup == 0) {
             gap_started=0;
+            accepted.last_ok=accepted.last_rx=0;
             SDL_AtomicSet(&session->sample_start,(int)now);
         }
     }
@@ -638,7 +659,11 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
         result.p99sum+=metrics.p99;
         result.pauses+=metrics.pauses;
         result.overflows+=metrics.queue_full;
-        result.stalls+=metrics.p99>=100 || delta>1500 || metrics.watchdog;
+        // Count delayed acceptance even when packets arrived on time. Arrival
+        // P99 is a separate, rounded statistic capped at 100 ms.
+        result.stalls+=metrics.timing.gaps100 || delta>1500 || metrics.watchdog;
+        result.gaps50+=metrics.timing.gaps50;
+        if (metrics.timing.peak.gap>result.longest_us) result.longest_us=metrics.timing.peak.gap;
         result.rec_n+=metrics.recovered_n;
         result.rec_sum+=metrics.recovered_ms;
         if (metrics.cpu_pct>=0) {result.cpu_n++;result.cpu_sum+=metrics.cpu_pct;}
@@ -719,7 +744,9 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
                 tip = SDL_AtomicGet(&session->sweep_cancelled) ? "\nAuto input stopped" :
                       SDL_AtomicGet(&session->sweep_sent) ? "\nAuto input active" : "\nWaiting for auto input";
             } else if (l->hints) {
-                if (metrics.pauses) tip = "\nDecoder busy. Try H.264.";
+                if (metrics.trace && metrics.timing.gaps50)
+                    tip = "\nLong frame gap. See Live Metrics after play.";
+                else if (metrics.pauses) tip = "\nDecoder busy. Try H.264.";
                 else if (metrics.depth >= 3 || feed > 12) tip = "\nQueue delay. Try Low delay.";
                 else if (metrics.pressure==3) tip = "\nGap source unknown. Compare logs.";
                 else if (metrics.pressure==1)

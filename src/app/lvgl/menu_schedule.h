@@ -14,6 +14,12 @@ static inline unsigned menu_wait_ms(int mode, bool stream, uint32_t inactive, ui
     return elapsed < goal ? goal - elapsed : 1;
 }
 
+// The decoder and network run independently of the main input loop.
+static inline unsigned stream_wait_ms(bool idle_stream, uint32_t since_input, uint32_t elapsed) {
+    if (!idle_stream || since_input < 500 || elapsed >= 2) return 1;
+    return 3 - elapsed;
+}
+
 // LVGL repeats held direction keys every 100 ms. Show the first selection
 // immediately and settle the details once the user stops traversing the list.
 enum { MENU_SETTLE_MS = 125 };

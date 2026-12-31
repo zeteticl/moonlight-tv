@@ -148,7 +148,7 @@ START(auto_test)
 #else
     NOTE("Start a game on the paired PC. Lab tests five Common C modes. Video and controls pause during each reconnect.");
 #endif
-    CHOICE("Next test",suite,{"Compare modes",0},{"Top two - 15 min each",1},{"Selected mode - 30 min",2});
+    CHOICE("Next test",suite,{"Compare modes",0},{"Top two - 15 min each",1},{"Selected mode - 10 min",3},{"Selected mode - 30 min",2});
     NOTE("Top two needs a comparison since launch. Selected mode uses your saved engine. Disconnect ends the test.");
     CHOICE("Comparison time per mode",test_seconds,{"Quick - 15 seconds",15},{"30 seconds",30},{"Standard - 60 seconds",60},{"120 seconds",120},{"Extended - 180 seconds",180});
     CHECK("Save test summaries on this TV",save_scores);
@@ -175,6 +175,10 @@ START(auto_test)
 END(auto_test)
 
 START(recover)
+    CHECK("Reduce idle polling",idle_stream);
+    NOTE("After 500 ms without input during a stream, check controls every 3 ms instead of 1 ms. Turn off for the quickest first input.");
+    CHECK("Catch up after a burst",catchup);
+    NOTE("Common C skips optional smoothing while a backlog clears. In Low delay, a shrinking queue can recover without a new keyframe.");
     CHECK("Adaptive bitrate",adaptive_rate);
     CHECK("Hold bitrate for local or unclear delays",protect_local);
     NOTE("Hold the rate when the TV queue backs up or a gap has no network evidence. High RTT with jitter can still reduce it.");
@@ -193,6 +197,9 @@ START(recover)
 END(recover)
 
 START(monitor)
+    CHECK("Log frame gaps",trace);
+    NOTE("Saves timing on this TV. After disconnecting, check Last logged connection for gaps above 33.33, 50 and 100 ms between frames accepted by the player.");
+    NOTE("The 1 MiB log includes the longest gap per sample and the first three above 33.33 ms. Common C also records packet timing and repairs. No video or audio is saved.");
     CHECK("Detailed Performance panel",dashboard);
     CHOICE("Panel refresh",overlay_period,{"1 second",1},{"2 seconds",2},{"5 seconds",5});
     NOTE("Refresh slows to at least 2 seconds at 90% app CPU. Logging still samples about once per second.");
@@ -206,7 +213,7 @@ START(monitor)
     CHECK("Quick video mode in the stream menu",quick);
     NOTE("Cycle video modes for your next connection. This selects Manual and leaves the current stream unchanged.");
     pref_title_label(v,"Last logged connection");
-    char report[512];
+    char report[768];
     lab_log_report(report,sizeof(report));
     pref_desc_label(v,report,true);
 END(monitor)

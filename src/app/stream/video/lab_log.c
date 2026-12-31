@@ -44,6 +44,9 @@ static int lab_read_number(const char *path, int scale) {
         fclose(file);
         if (read == 1 && value >= scale && value / scale < 100000) return (int)(value / scale);
     }
+#else
+    (void)path;
+    (void)scale;
 #endif
     return -1;
 }
@@ -62,12 +65,12 @@ static void log_error(lab_log_t *log) {
     atomic_store(&log->active, 0);
 }
 
-void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats, unsigned run) {
+void lab_log_open(lab_log_t *log, const char *dir, bool bench, bool history, bool system_stats, bool trace, unsigned run) {
     memset(log, 0, sizeof(*log));
     atomic_init(&log->active, 0);
     atomic_init(&log->head, 0);
     atomic_init(&log->tail, 0);
-    if (!(bench || history || system_stats)) return;
+    if (!(bench || history || system_stats || trace)) return;
     log->bench = bench;
     log->summary.history = log->history = history;
     log->system = system_stats;
@@ -188,7 +191,7 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
                 log->prev_rate >= 2.0 && rate * 10.0 <= log->prev_rate * 7.0;
     uint32_t ms = s->ms, gaps = s->gaps;
     lab_log_summary_t *summary = &log->summary;
-    char out[3072];
+    char out[4608];
     int n = 0;
 #define APPEND(...) do { \
     int count = snprintf(out + n, sizeof(out) - n, __VA_ARGS__); \
@@ -197,6 +200,23 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
 } while (0)
     APPEND("ML_SAMPLE_V1 run=%u mode=%d seq=%u elapsed_ms=%" PRIu64 " warmup=%d skipped=%u\n",
            summary->run, w->mode, s->seq, s->elapsed_ms, (int)w->warmup, s->skipped);
+    if (w->trace) {
+        const lab_timing_t *t = &w->timing;
+        APPEND("ML_TIMING_V1 duration_ms=%u accepted=%u bytes=%" PRIu64
+               " jitter_n=%u jitter_sum_us=%" PRIu64 " over33=%u over50=%u over100=%u events=%u\n",
+               ms,s->submitted,t->accepted_bytes,t->jitter_n,t->jitter_sum,
+               t->gaps33,t->gaps50,t->gaps100,t->saved);
+        if (w->have_rx)
+            APPEND("ML_PACKET_V1 packets=%u holes=%u late_or_repeat=%u silence_us=%u repaired=%u block_to_repair_us=%u\n",
+                   w->rx.packets,w->rx.holes,w->rx.late,w->rx.silence,w->rx.repaired,w->rx.repair_span);
+        for (unsigned i=0; i<=t->saved && i<=LAB_EVENTS; i++) {
+            const lab_event_t *e = i ? &t->events[i-1] : &t->peak;
+            if (!e->gap || (i && e->frame==t->peak.frame && e->gap==t->peak.gap)) continue;
+            APPEND("ML_FRAME_V1 peak=%u frame=%u gap_us=%u arrival_us=%u assembly_us=%u queue_us=%u "
+                   "prepare_us=%u feed_us=%u host_01ms=%u\n",
+                   i==0 ? 1u : 0u,e->frame,e->gap,e->arrival,e->assembly,e->queue,e->prepare,e->feed,e->host);
+        }
+    }
     if (w->rust_details && (log->bench || log->history)) {
         APPEND("ML_RUST_V1 assembly_max_us=%u queue_full=%u skipped_video=%u skipped_audio=%u idr=%u "
                "packets=%u seq_gaps=%u late_or_repeat=%u fec_repaired=%u\n",
@@ -250,9 +270,16 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
         APPEND("ML_SENSOR_V1 zone0_c=%d cpu0_mhz=%d\n", w->temp_c, w->mhz);
     }
 #undef APPEND
-    bool urgent = drop || !summary->samples || (log->history && (gaps || w->pauses));
+    bool urgent = drop || (w->trace && w->timing.gaps100) || !summary->samples || (log->history && (gaps || w->pauses));
     if (!write_record(log, out, (size_t)n, urgent)) return false;
     ++summary->samples;
+    if (w->trace && !w->warmup) {
+        summary->timing = true;
+        summary->gaps33 += w->timing.gaps33;
+        summary->gaps50 += w->timing.gaps50;
+        summary->gaps100 += w->timing.gaps100;
+        if (w->timing.peak.gap > summary->max_gap) summary->max_gap = w->timing.peak.gap;
+    }
     summary->elapsed_ms = s->elapsed_ms;
     summary->mode = w->mode;
     if (drop) {
@@ -320,7 +347,14 @@ void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, s
                  "%.2f to %.2f Mbps. Frame gaps: %u. Decoder pauses: %u.%s%s%s\nScene changes can also lower bitrate.",
                  s->drops, s->last_drop_ms / 1000., s->before, s->after, s->gaps, s->pauses, rtt, cpu, zone);
     }
-    snprintf(buf, size, "%s, run %u, %.1f s. Logged samples: %u. Skipped: %u.\n%s%s",
-             mode, s->run, s->elapsed_ms / 1000., s->samples, s->skipped, detail,
+    char timing[190] = "";
+    if (s->timing && s->max_gap)
+        snprintf(timing, sizeof(timing), "\nLongest gap %.1f ms. Above 33.33 ms %u, above 50 ms %u, above 100 ms %u."
+                 "\nCounts overlap. Warm-up and skipped samples are excluded.",
+                 s->max_gap / 1000., s->gaps33, s->gaps50, s->gaps100);
+    else if (s->timing)
+        snprintf(timing,sizeof(timing),"\nNeed two accepted frames to measure a gap.");
+    snprintf(buf, size, "%s, run %u, %.1f s. Logged samples: %u. Skipped: %u.\n%s%s%s",
+             mode, s->run, s->elapsed_ms / 1000., s->samples, s->skipped, detail, timing,
              s->rotations ? "\nOlder samples were removed to keep the file within 1 MiB." : "");
 }

@@ -25,6 +25,7 @@ void vdec_stats_set_enabled(bool enabled);
 
 /** Current stats epoch; changes whenever stats are switched on and whenever a new stream starts. */
 int vdec_stats_epoch(void);
+bool vdec_stats_visible(void);
 
 extern DECODER_RENDERER_CALLBACKS ss4s_dec_callbacks;
 

@@ -1,0 +1,66 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+// Decoder-thread only. Keep continuity between consecutive log windows, never
+// between sessions. The clock is the same monotonic one used by decode units.
+typedef struct {
+    uint64_t last_ok, last_rx;
+    bool catching_up;
+} lab_clock_t;
+
+typedef struct {
+    uint32_t frame, gap, arrival, assembly, queue, prepare, feed, host;
+} lab_event_t;
+
+#define LAB_EVENTS 3
+typedef struct {
+    lab_event_t peak, events[LAB_EVENTS];
+    unsigned saved, gaps33, gaps50, gaps100, jitter_n;
+    uint64_t jitter_sum, accepted_bytes;
+} lab_timing_t;
+
+static inline uint32_t lab_diff_us(uint64_t end, uint64_t start) {
+    if (!start || start >= end) return 0;
+    return end - start > UINT32_MAX ? UINT32_MAX : (uint32_t)(end - start);
+}
+
+// Only skip optional smoothing for a recovering burst. This never drops a
+// frame, sleeps on the receive thread, or changes the network bitrate.
+static inline int lab_catchup(lab_clock_t *c, int pause, int fps, uint64_t now,
+                              uint64_t wait, int pending, bool enabled) {
+    if (!enabled || fps < 1 || fps > 240 || pause < 0) return pause;
+    unsigned period = 1000000u / fps;
+    if (lab_diff_us(now, c->last_ok) > period * 2u || pending > 0 || wait >= period)
+        c->catching_up = true;
+    else if (c->last_ok && lab_diff_us(now, c->last_ok) >= period * 3u / 4u)
+        c->catching_up = false;
+    return c->catching_up ? 0 : pause;
+}
+
+static inline void lab_accepted(lab_clock_t *c, lab_timing_t *s, unsigned frame,
+        uint64_t rx, uint64_t queued, uint64_t began, uint64_t feeding, uint64_t done,
+        unsigned host_tenths, unsigned bytes, unsigned fps) {
+    uint32_t gap = lab_diff_us(done, c->last_ok);
+    c->last_ok = done;
+    s->accepted_bytes += bytes;
+    if (queued > began) queued = 0;
+    if (rx > queued) rx = 0;
+    uint32_t arrival = lab_diff_us(rx, c->last_rx);
+    c->last_rx = rx;
+    if (arrival && fps) {
+        unsigned ideal = 1000000u / fps;
+        s->jitter_sum += arrival > ideal ? arrival - ideal : ideal - arrival;
+        s->jitter_n++;
+    }
+    if (!gap || (gap <= s->peak.gap && gap <= 33333)) return;
+    lab_event_t event = {frame, gap, arrival, lab_diff_us(queued,rx), lab_diff_us(began,queued),
+                         lab_diff_us(feeding,began), lab_diff_us(done,feeding), host_tenths};
+    if (gap > s->peak.gap) s->peak = event;
+    if (gap > 33333) {
+        s->gaps33++;
+        s->gaps50 += gap > 50000;
+        s->gaps100 += gap > 100000;
+        if (s->saved < LAB_EVENTS) s->events[s->saved++] = event;
+    }
+}

@@ -6,6 +6,7 @@
 #include "ss4s.h"
 #include "stream/connection/session_connection.h"
 #include "stream/session_priv.h"
+#include "stream/video/session_video.h"
 #include "logging.h"
 
 #define SAMPLES_PER_FRAME  240
@@ -121,7 +122,7 @@ static void audio_peak(SDL_atomic_t *peak,int v) {
 }
 static void aud_feed(char *sampleData, int sampleLength) {
     const lab_options_t *l=&session->lab;
-    bool measure=l->auto_test || l->bench || l->history || l->dashboard;
+    bool measure=l->auto_test || l->bench || l->history || (l->dashboard && vdec_stats_visible());
     int pending=(measure || l->audio_queue==2)?LiGetPendingAudioDuration():0;
     if (measure) audio_peak(&session->audio_peak,pending);
     if (l->audio_queue == 2 && pending > 45) {

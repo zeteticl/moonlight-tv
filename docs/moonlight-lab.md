@@ -4,12 +4,42 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.4.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.4.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.5.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.5.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Dual Core 3.5.0 — Frame timing
+
+Open **Settings → Live Metrics → Log frame gaps**, then reconnect. After you disconnect, **Last logged connection** shows the longest interval between successful player submissions and how many were above 33.33, 50 and 100 ms. A 112 ms gap counts once in each column. The interval includes time waiting for the next frame. The panel may still delay or discard a frame. Logging starts off, stays on this TV and shares the existing 1 MiB limit with other logs. Leaving this switch off still gives the longest gap and the count above 50 ms in Auto Test results.
+
+**Settings → Rate & Recovery** has two independent controls. Both start enabled.
+
+* **Catch up after a burst** skips optional smoothing until spacing returns to at least three quarters of a frame period. In Common C Adaptive, Low delay and Smooth, a falling queue depth together with a shorter queue wait resets the backlog counter. Sustained backlogs still request a fresh keyframe. Direct and Rust keep their existing delivery paths.
+* **Reduce idle polling** targets a 3 ms main-loop interval after 500 ms without controller, keyboard, mouse or touch input. The first input may take up to about 2 ms longer to notice. Switch this off to keep the 1 ms delay. The video and audio workers use separate threads. Hidden performance panels skip audio timing work unless logging or Auto Test needs it.
+
+Choose **Auto Test → Next test → Selected mode - 10 min** for a shorter endurance check. Turn on **Run once on the next stream** and use the same scene for both versions. Auto Test excludes the warm-up and compares early and late portions of the run. Over 100 ms between accepted frames now counts towards the stall score even when the arrival percentile stays low. Temperature and CPU frequency still require **Moonlight Lab → App CPU and memory** and readable hardware sensors. An unavailable reading cannot establish overheating.
+
+### Repeatable motion on Windows
+
+Build the silent, full-screen test animation on the Sunshine PC with MinGW. Close private windows and silence notifications before sharing the desktop. Start a view-only stream and use Escape on the PC to close the animation. The program draws locally, reports source draw counts to stdout and never connects to the TV itself.
+
+```sh
+g++ tools/benchmark/motion35.cpp -O2 -static -lopengl32 -lgdi32 -lwinmm -o motion35.exe
+./motion35.exe 640 --continuous
+```
+
+Omit `--continuous` for repeated 10-second phases of still, cruise and fast pan. Use the same options, resolution, codec, bitrate and duration for comparisons.
+
+### Interpret a timing log
+
+Run `python tools/benchmark/timing.py lab-stream.log` on an exported log. Add `--run 2` for the second connection. The tool sums accepted frames and bytes over the retained measured duration. The first retained sequence and the skipped count help identify incomplete history. The TV summary covers all successfully logged samples in a connection, including those later removed by rotation.
+
+* `ML_TIMING_V1` counts accepted bytes and overlapping gaps above 33,333, 50,000 and 100,000 microseconds. The mean absolute arrival interval error is the sum of absolute differences from the target frame period divided by the number of valid arrival intervals. This includes source pacing and missing frames.
+* `ML_FRAME_V1` records the longest interval per sample and up to the first three above 33,333 microseconds. A peak that is also one of those three is written once. Arrival measures spacing between the first packets of consecutive accepted frames. Assembly, queue, preparation (including intentional waits) and feed are durations for the current frame. Missing arrival or host timestamps can give zero. These numbers cannot be added to estimate input delay.
+* `ML_PACKET_V1` covers Common C video packets at the queue input. Sequence holes may include parity or late arrivals. The repair count tracks reconstructed data packets accepted into the FEC queue. Block-to-repair measures from the start of that block through recovery, including transport time. Packet counters and frame events can land in adjacent windows. A long packet silence with little player time narrows the investigation to the source, transport or receiving thread. It cannot distinguish them on its own.
 
 ## Dual Core 3.4.0 — Stream presets
 
@@ -78,7 +108,7 @@ Queue limits are capacity, not a target delay. An overflowing video queue invali
 
 ### Live tests and results
 
-Choose 15, 30, 60, 120 or 180 seconds per mode. Run a full comparison first. Top two repeats the two highest eligible scores for 15 minutes each. Selected mode tests the manually selected engine for 30 minutes. These durations exclude warm-up and reconnection. Use the same PC, game and scene. Long tests compare the first and last two minutes, including the mean of the per-window queue peaks. The first slow sample is the first time submitted FPS falls below 90% of target. A scene change or frame limiter can also produce that observation.
+Choose 15, 30, 60, 120 or 180 seconds per mode. Run a full comparison first. Top two repeats the two highest eligible scores for 15 minutes each. Selected mode tests the manually selected engine for 10 or 30 minutes. These durations exclude warm-up and reconnection. Use the same PC, game and scene. Long tests compare the first and last two minutes, including the mean of the per-window queue peaks. The first slow sample is the first time submitted FPS falls below 90% of target. A scene change or frame limiter can also produce that observation.
 
 A failed handshake stops further attempts on the unavailable core. Some mode-specific startup failures can advance after confirming that the paired PC is still running the same game. Completed rows survive a failed attempt. Failed, skipped, timed out, cancelled and short rows cannot win. Cancellation, interrupted stick movement or inconsistent stream conditions prevent a recommendation. A single-mode stress test gives a report without recommending a winner.
 
@@ -198,13 +228,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.4.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.5.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.4.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.5.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

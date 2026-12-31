@@ -60,6 +60,7 @@ typedef struct lab_options_t {
     bool unique_frames;
     bool resume;
     bool bitrate;
+    bool trace, catchup, idle_stream;
     bool bench;
     bool history;
     bool system;

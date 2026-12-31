@@ -2,6 +2,7 @@
 #include "lvgl/menu_options.h"
 #include "ui/settings/menu_bench_stats.h"
 #include "stream/video/lab_policy.h"
+#include "stream/video/lab_timing.h"
 #include "input/lab_touch.h"
 #include "lab_profiles.h"
 #include "stream_preset.h"
@@ -9,6 +10,19 @@
 #define CHECK(x) do {if (!(x)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}} while(0)
 
 int main(void) {
+    // Drain a burst instead of invalidating an intact reference chain.
+    lab_policy_t burst={.catchup=true};
+    for (int i=0;i<6;i++)
+        CHECK(lab_schedule(&burst,LAB_LOW,60,9-i,700000,160000-i*15000,8000,false)==0);
+    CHECK(!burst.resets);
+    for (int i=0;i<3;i++)
+        CHECK(lab_schedule(&burst,LAB_LOW,60,5,900000,90000,9000,false)==(i==2?-1:0));
+    lab_clock_t clock={.last_ok=1000};
+    CHECK(lab_catchup(&clock,2,60,92000,0,0,true)==0);
+    clock.last_ok=92000;
+    CHECK(lab_catchup(&clock,2,60,95000,0,0,true)==0);
+    CHECK(lab_catchup(&clock,2,60,108000,0,0,true)==2);
+    CHECK(lab_catchup(&clock,2,60,192000,0,0,false)==2);
     lab_options_t saved = {.engine=LAB_SMOOTH, .profile=2, .rate_mode=2, .cap_mbps=15, .guard_60=false};
     ml_stream_defaults(&saved);
     CHECK(saved.stream_preset == ML_HIGH_QUALITY && saved.recommended);

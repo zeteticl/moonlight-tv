@@ -39,6 +39,9 @@ int main(void) {
     CHECK(opts.plan_len==1 && opts.plan[0]==7 && opts.test_seconds==1800);
     lab_test_finish(7,0,true);
     CHECK(lab_test_completed(runs)==0 && runs[7].status==LAB_CANCEL && !lab_can_apply(runs));
+    opts.suite=3; opts.engine=LAB_LOW;
+    lab_test_start(&opts);
+    CHECK(opts.plan_len==1 && opts.plan[0]==LAB_LOW && opts.test_seconds==600);
     CHECK(!previous_lock);
     puts("PASS retained five C scores after Rust failure, finalists, timeout, cancel and stress plan");
     return 0;

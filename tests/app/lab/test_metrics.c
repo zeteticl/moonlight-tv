@@ -54,7 +54,7 @@ int main(void) {
     w.target_fps=60; w.guard_60=true; w.received=60;
     w.fast_frames=45; w.over_budget=3; w.peak_handoff_us=17800;
     for (int mask = 0; mask < 8; ++mask) {
-        lab_log_open(&log, ".", mask & 1, mask & 2, mask & 4, 1);
+        lab_log_open(&log, ".", mask & 1, mask & 2, mask & 4, false, 1);
         CHECK(lab_log_active(&log) == !!mask && !log.file);
         send_one(&log,&w);
         CHECK(!log.file && !log.written);
@@ -82,11 +82,11 @@ int main(void) {
         CHECK(!!strstr(buf,"ML_PROCESS_V1 duration_ms=1000 cpu_pct=124.0 rss_kib=56789") == !!(mask&4));
         CHECK(!!strstr(buf,"ML_SENSOR_V1 zone0_c=-1 cpu0_mhz=700") == !!(mask&4));
     }
-    lab_log_open(&log,".",true,true,true,1);
+    lab_log_open(&log,".",true,true,true, false, 1);
     lab_log_close(&log);
     read_log();
     CHECK(strstr(buf,"ML_END_V1 run=1 samples=20"));
-    lab_log_open(&log,".",false,true,false,2);
+    lab_log_open(&log,".",false,true,false, false, 2);
     w.mode = 1;
     w.warmup = true;
     send_one(&log,&w);
@@ -105,7 +105,7 @@ int main(void) {
     lab_log_describe(&log.summary,"Queued",report,sizeof(report));
     CHECK(strstr(report,"Last at 3.0 s") && strstr(report,"Frame gaps: 2"));
     CHECK(!strstr(report,"App CPU") && !strstr(report,"RTT") && !strstr(report,"Zone 0"));
-    lab_log_open(&log,".",true,true,true,3);
+    lab_log_open(&log,".",true,true,true, false, 3);
     w.temp_c = 56;
     w.bytes = 3000000;
     send_one(&log,&w);
@@ -114,7 +114,7 @@ int main(void) {
     lab_log_close(&log);
     lab_log_describe(&log.summary,"Queued",report,sizeof(report));
     CHECK(strstr(report,"RTT 5 ms. App CPU 124%. Zone 0 56 C.") && strstr(report,"24.00 to 16.80"));
-    lab_log_open(&log,".",true,true,true,1);
+    lab_log_open(&log,".",true,true,true, false, 1);
     w.bytes = 3000000;
     for (unsigned i=0;i<LAB_LOG_QUEUE+4;++i) send_one(&log,&w);
     lab_log_pump(&log);
@@ -124,7 +124,7 @@ int main(void) {
     read_log();
     CHECK(log.summary.samples==LAB_LOG_QUEUE+1 && log.summary.skipped==4 && !log.summary.drops);
     CHECK(strstr(buf,"skipped=4") && !strstr(buf,"run=2"));
-    lab_log_open(&log,".",true,true,true,1);
+    lab_log_open(&log,".",true,true,true, false, 1);
     for (int i=0;i<4100;i++) {
         send_one(&log,&w);
         lab_log_pump(&log);
@@ -134,7 +134,51 @@ int main(void) {
     read_log();
     CHECK(!strncmp(buf,"ML_SAMPLE_V1 ",13) && !strstr(buf," seq=1 "));
     CHECK(strstr(buf,"seq=4100 ") && strstr(buf,"ML_END_V1 run=1 samples=4100"));
-    lab_log_open(&log,"./missing",true,true,true,1);
+    lab_probe_t probe={0};
+    lab_begin_rx(&probe,true);
+    lab_packet(&probe,65535,1000);
+    lab_packet(&probe,0,1100);
+    lab_packet(&probe,2,30100);
+    lab_packet(&probe,1,30200);
+    lab_packet(&probe,2,30230);
+    lab_repaired(&probe,1100,30130);
+    lab_rx_window_t rx=lab_take_rx(&probe);
+    CHECK(rx.packets==5 && rx.holes==1 && rx.late==2);
+    CHECK(rx.repaired==1 && rx.repair_span==29030 && rx.silence==29000);
+    CHECK(lab_take_rx(&probe).packets==0);
+    lab_begin_rx(&probe,true);
+    lab_packet(&probe,101,500000);
+    CHECK(!lab_take_rx(&probe).silence);
+    lab_clock_t clock={0};
+    lab_timing_t t={0};
+    lab_accepted(&clock,&t,1,1000,2000,2200,2400,2700,0,500,60);
+    CHECK(!t.peak.gap);
+    // Reset only the sample while retaining the last successful acceptance.
+    t=(lab_timing_t){0};
+    lab_accepted(&clock,&t,2,110000,114000,114800,114913,115096,44,400,60);
+    CHECK(t.gaps33==1 && t.gaps50==1 && t.gaps100==1 && t.peak.gap==112396);
+    CHECK(t.peak.arrival==109000 && t.peak.feed==183 && t.peak.queue==800);
+    CHECK(t.peak.assembly==4000 && t.peak.prepare==113 && t.accepted_bytes==400);
+    const unsigned intervals[]={33333,33334,50000,50001,100000,100001};
+    for (unsigned i=0;i<6;i++)
+        lab_accepted(&clock,&t,i+3,0,0,0,0,clock.last_ok+intervals[i],0,400,60);
+    CHECK(t.gaps33==6 && t.gaps50==4 && t.gaps100==2 && t.saved==LAB_EVENTS);
+    CHECK(t.peak.frame==2 && t.jitter_n==1);
+    lab_log_open(&log,".",false,false,false,true,1);
+    w.trace=w.have_rx=true;
+    w.rx=rx;
+    w.timing=t;
+    send_one(&log,&w);
+    lab_log_close(&log);
+    read_log();
+    CHECK(strstr(buf,"ML_PACKET_V1 packets=5 holes=1 late_or_repeat=2 silence_us=29000"));
+    CHECK(strstr(buf,"ML_FRAME_V1 peak=1 frame=2 gap_us=112396"));
+    CHECK(!strstr(buf,"ML_BENCH_V1") && !strstr(buf,"ML_PROCESS_V1"));
+    lab_log_describe(&log.summary,"Queued",report,sizeof(report));
+    CHECK(strstr(report,"Longest gap 112.4 ms") && strstr(report,"above 100 ms 2"));
+    w.trace=w.have_rx=false;
+    w.timing=(lab_timing_t){0};
+    lab_log_open(&log,"./missing",true,true,true, false, 1);
     send_one(&log,&w);
     lab_log_pump(&log);
     CHECK(log.summary.failed && !lab_log_active(&log));
@@ -146,7 +190,7 @@ int main(void) {
     CHECK(!_chdir("..") && !_rmdir(folder));
 #else
     CHECK(!symlink("unrelated",path));
-    lab_log_open(&log,".",true,true,true,1);
+    lab_log_open(&log,".",true,true,true, false, 1);
     send_one(&log,&w);
     lab_log_close(&log);
     CHECK(log.summary.failed && access("unrelated",F_OK)!=0 && !unlink(path));

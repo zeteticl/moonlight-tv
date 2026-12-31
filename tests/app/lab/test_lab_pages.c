@@ -21,6 +21,8 @@ static void lab_log_report(char *s,size_t n) {
     snprintf(s,n,"Adaptive, run 3, 1800.8 s. Logged samples: 1800. Skipped: 0.\n"
              "Drops of at least 30%% from 2 Mbps or higher: 15. Last at 1800.8 s, "
              "25.00 to 12.30 Mbps. Frame gaps: 4. Decoder pauses: 0. RTT 5 ms. App CPU 124%%. Zone 0 56 C.\nScene changes can also lower bitrate.\n"
+             "Longest gap 112.4 ms. Above 33.33 ms 100, above 50 ms 22, above 100 ms 7.\n"
+             "Counts overlap. Warm-up and skipped samples are excluded.\n"
              "Older samples were removed to keep the file within 1 MiB.");
 }
 #ifdef ML_DUAL_CORE
@@ -49,6 +51,9 @@ int main(int argc,char **argv) {
         CHECK(menu_wait_ms(mode,false,0,120)==1);
     }
     CHECK(menu_wait_ms(2,false,500,1)==9);
+    CHECK(stream_wait_ms(false,500,0)==1 && stream_wait_ms(true,499,0)==1);
+    CHECK(stream_wait_ms(true,500,0)==3 && stream_wait_ms(true,500,1)==2);
+    CHECK(stream_wait_ms(true,500,17)==1);
     menu_navigation_t nav={0};
     CHECK(!menu_defer(&nav,UINT32_MAX-20,true));
     CHECK(menu_defer(&nav,40,true));
@@ -151,6 +156,14 @@ int main(int argc,char **argv) {
                 controls++;
             } else if(lv_obj_check_type(o,&lv_dropdown_class)) {
 #ifdef ML_DUAL_CORE
+                if (n%6==5 && strstr(lv_dropdown_get_options(o),"Selected mode - 10 min")) {
+                    lv_dropdown_set_selected(o,2);
+                    lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
+                    CHECK(config.lab.suite==3);
+                    lv_dropdown_set_selected(o,3);
+                    lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
+                    CHECK(config.lab.suite==2);
+                }
                 if (lv_dropdown_get_option_cnt(o)==9 && n%6==0) {
                     for (int mode=5;mode<9;++mode) {
                         lv_dropdown_set_selected(o,mode);
@@ -179,13 +192,14 @@ int main(int argc,char **argv) {
     lv_group_del(g);
     CHECK(config.lab.engine==1 && config.lab.touch==1 && config.lab.sidebar && config.lab.dashboard);
     CHECK(config.lab.compare_1080 && config.lab.auto_test);
+    CHECK(config.lab.idle_stream && config.lab.catchup && config.lab.trace);
 #ifdef ML_DUAL_CORE
     CHECK(config.lab.rust_test && config.lab.rust_diagnostics);
 #endif
     lab_result_t runs[LAB_MODE_COUNT]={0};
     for(int i=0;i<LAB_MODE_COUNT;i++) {
         runs[i]=(lab_result_t){.fps=60,.width=1920,.height=1080,.target_kbps=20000,
-            .submitted=60,.submit_us=60000+i*12000,.codec="H265",.sweep=true};
+            .submitted=60,.submit_us=60000+i*12000,.codec="H265",.sweep=true,.longest_us=112396,.gaps50=2};
         lab_record(&runs[i],1000,60,0,2200000,22,5);
         runs[i].tested=true;
         lab_handoff_window(&runs[i],1000,60,1,28500);
