@@ -77,6 +77,28 @@ int main(void) {
     CHECK(lab_validity(suite)==LAB_CHANGED);
     suite[3].target_kbps=20000; suite[3].received=0;
     CHECK(lab_validity(suite)==LAB_MISSING);
+    CHECK(lab_pressure(2,5,1,true,3,0,0)==2);
+    CHECK(lab_pressure(2,5,1,false,3,2,1)==3);
+    CHECK(lab_pressure(2,5,1,false,4,2,1)==1);
+    CHECK(lab_pressure(0,65,14,true,0,0,0)==1);
+    CHECK(lab_pressure(0,5,1,false,0,0,0)==0);
+    lab_result_t partial[LAB_MODE_COUNT];
+    for (int i=0;i<LAB_MODE_COUNT;i++) partial[i]=suite[1];
+    for (int i=2;i<LAB_MODE_COUNT;i++) partial[i].status=LAB_SKIP;
+    partial[2].status=LAB_TIMEOUT;
+    partial[1].cpu_n=1; partial[1].cpu_sum=75;
+    partial[0].decoder_n=1;partial[0].decoder_sum=5000;
+    partial[1].rec_n=1;partial[1].rec_sum=300;
+    partial[1].gaps=5;
+    lab_rank(partial);
+    CHECK(!partial[1].score_cpu && !partial[0].score_dec && !partial[1].score_rec);
+    CHECK(lab_can_apply(partial) && lab_best(partial)==0);
+    partial[1].status=LAB_FAIL;
+    CHECK(!lab_can_apply(partial));
+    partial[1].status=LAB_SKIP;partial[2].status=LAB_SKIP;
+    CHECK(lab_validity(partial)==LAB_VALID && !lab_can_apply(partial));
+    partial[0].status=LAB_CANCEL;
+    CHECK(lab_validity(partial)==LAB_MOTION_STOPPED);
     lab_options_t ui={.profile=3,.engine=2,.ui_overlay=true};
     menu_result_t reports[4]={0};
     for(int i=0;i<4;i++) {

@@ -87,6 +87,16 @@ static void stats_reopened(void) {
     displayed.info.has_decoder_latency = false;
 }
 
+#include <stdarg.h>
+static void lab_stat_label(lv_obj_t *label,const char *format,...) {
+    char value[192];
+    va_list args;
+    va_start(args,format);
+    SDL_vsnprintf(value,sizeof(value),format,args);
+    va_end(args);
+    if (strcmp(lv_label_get_text(label),value)) lv_label_set_text(label,value);
+}
+
 bool streaming_refresh_stats() {
     streaming_controller_t *controller = current_controller;
     if (!controller || !controller->base.obj) { return false; }
@@ -96,7 +106,8 @@ bool streaming_refresh_stats() {
     app_t *app = controller->global;
     const struct VIDEO_STATS *dst = &displayed.stats;
     const struct VIDEO_INFO *info = &displayed.info;
-    lv_label_set_text(controller->extra,dst->lab_text);
+    if (strcmp(lv_label_get_text(controller->extra),dst->lab_text))
+        lv_label_set_text(controller->extra,dst->lab_text);
     if (dst->graph_len>1 && dst->graph_len<=60) {
         int width=lv_obj_get_width(controller->stats) - LV_DPX(30);
         if (width<1) width=LV_DPX(320);
@@ -111,43 +122,43 @@ bool streaming_refresh_stats() {
     const char *module_id = SS4S_ModuleInfoGetId(app->ss4s.selection.video_module);
     if (!displayed.valid || info->format == NULL) {
         // Nothing received for this stream yet
-        lv_label_set_text_fmt(controller->stats_items.decoder, "- (%s)", module_id);
+        lab_stat_label(controller->stats_items.decoder, "- (%s)", module_id);
     } else if (info->width > 0 && info->height > 0) {
-        lv_label_set_text_fmt(controller->stats_items.decoder, "%s, %d\u00d7%d (%s)", info->format, info->width,
+        lab_stat_label(controller->stats_items.decoder, "%s, %d\u00d7%d (%s)", info->format, info->width,
                               info->height, module_id);
     } else {
-        lv_label_set_text_fmt(controller->stats_items.decoder, "%s (%s)", info->format, module_id);
+        lab_stat_label(controller->stats_items.decoder, "%s (%s)", info->format, module_id);
     }
-    lv_label_set_text_fmt(controller->stats_items.audio, "%s, %s (%s)", audio_stream_info.format ? audio_stream_info.format : "-",
+    lab_stat_label(controller->stats_items.audio, "%s, %s (%s)", audio_stream_info.format ? audio_stream_info.format : "-",
                           audio_stream_info.channels ? audio_stream_info.channels : "-", SS4S_ModuleInfoGetId(app->ss4s.selection.audio_module));
-    lv_label_set_text_fmt(controller->stats_items.rtt, "%d ms (var. %d ms)", dst->rtt, dst->rttVariance);
+    lab_stat_label(controller->stats_items.rtt, "%d ms (var. %d ms)", dst->rtt, dst->rttVariance);
     if (dst->showVideoMbps) {
-        lv_label_set_text_fmt(controller->stats_items.net_fps, "%.1f FPS / %.1f Mbps", dst->receivedFps, dst->videoMbps);
+        lab_stat_label(controller->stats_items.net_fps, "%.1f FPS / %.1f Mbps", dst->receivedFps, dst->videoMbps);
     } else {
-        lv_label_set_text_fmt(controller->stats_items.net_fps, "%.2f FPS", dst->receivedFps);
+        lab_stat_label(controller->stats_items.net_fps, "%.2f FPS", dst->receivedFps);
     }
 
     if (dst->totalFrames) {
-        lv_label_set_text_fmt(controller->stats_items.drop_rate, "%.2f%%",
+        lab_stat_label(controller->stats_items.drop_rate, "%.2f%%",
                               (float) dst->networkDroppedFrames / (float) dst->totalFrames * 100);
     } else {
-        lv_label_set_text(controller->stats_items.drop_rate, "-");
+        lab_stat_label(controller->stats_items.drop_rate, "-");
     }
     if (dst->hostLatency.samples) {
-        lv_label_set_text_fmt(controller->stats_items.host_latency, "avg %.2f ms", host_latency_ms(&dst->hostLatency));
+        lab_stat_label(controller->stats_items.host_latency, "avg %.2f ms", host_latency_ms(&dst->hostLatency));
     } else {
-        lv_label_set_text(controller->stats_items.host_latency, dst->receivedFrames ? "not available" : "-");
+        lab_stat_label(controller->stats_items.host_latency, dst->receivedFrames ? "not available" : "-");
     }
     if (dst->submittedFrames) {
         if (info->has_decoder_latency) {
             float avgSubmitTime = (float) dst->totalSubmitTimeUs / (float) dst->submittedFrames / 1000.0f;
-            lv_label_set_text_fmt(controller->stats_items.vdec_latency, "avg %.2f ms",
+            lab_stat_label(controller->stats_items.vdec_latency, "avg %.2f ms",
                                   avgSubmitTime + dst->avgDecoderLatency);
         } else {
-            lv_label_set_text_fmt(controller->stats_items.vdec_latency, "not available");
+            lab_stat_label(controller->stats_items.vdec_latency, "not available");
         }
     } else {
-        lv_label_set_text(controller->stats_items.vdec_latency, "-");
+        lab_stat_label(controller->stats_items.vdec_latency, "-");
     }
     return true;
 }

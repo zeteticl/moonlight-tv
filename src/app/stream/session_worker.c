@@ -8,6 +8,10 @@
 #include "video/idr_retry.h"
 #include "session_priv.h"
 #include "app.h"
+#include "backend/pcmanager/priv.h"
+#ifdef ML_LAB_IDR
+extern void ml_lab_fixed(int enable);
+#endif
 #include "util/bus.h"
 #include "logging.h"
 #include "errors.h"
@@ -44,6 +48,7 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
             uint32_t age = now - (uint32_t)SDL_AtomicGet(&s->last_video);
             if (age < 2500 || age > INT32_MAX) asked = false;
             else if (!asked) {
+                SDL_AtomicAdd(&s->watchdogs,1);
                 LiRequestIdrFrame();
                 asked = true;
                 commons_log_warn("Lab", "No accepted video for 2.5s. Requesting a keyframe.");
@@ -80,8 +85,8 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     lab_end_t outcome = END_STOP;
     if (!s->interrupted) {
         if (s->recover_pending) outcome=END_RETRY;
-        else if (s->lab.auto_test && s->lab.engine+1 < lab_test_count(s->lab.rust_test) &&
-                 lab_next_engine(s->lab.engine,SDL_AtomicGet(&s->round_done),false)>=0)
+        else if (s->lab.auto_test && s->lab.plan_at+1 < s->lab.plan_len &&
+                 SDL_AtomicGet(&s->round_done))
             outcome=END_ADVANCE;
     }
     s->recover_pending = false;
@@ -103,11 +108,11 @@ static bool retry_after_pause(session_t *s, bool use_h264, bool advance) {
         }
         if (!s->interrupted) {
             if (advance) {
-                int next=lab_next_engine(s->lab.engine,SDL_AtomicGet(&s->round_done),false);
-                if (next<0) {
+                if (s->lab.plan_at+1>=s->lab.plan_len) {
                     SDL_UnlockMutex(s->mutex);
                     return false;
                 }
+                int next=s->lab.plan[++s->lab.plan_at];
                 s->lab.engine=next;
                 s->lab.queued_video=next!=LAB_DIRECT;
             }
@@ -137,6 +142,18 @@ static void stop_core(session_t *s) {
     LiStopConnection();
 }
 
+static bool same_game(GS_CLIENT client,session_t *s) {
+    const SERVER_DATA *old=s->server;
+    if (!old->uuid || !old->serverInfo.address || old->currentGame!=s->app_id) return false;
+    PSERVER_DATA check=serverdata_new();
+    check->httpsPort=old->httpsPort;
+    int ret=gs_get_status(client,check,strdup(old->serverInfo.address),old->extPort,old->unsupported);
+    bool ok=ret==GS_OK && check->paired && check->uuid && !strcmp(check->uuid,old->uuid)
+            && check->currentGame==s->app_id;
+    serverdata_free(check);
+    return ok;
+}
+
 int session_worker(session_t *session) {
     app_t *app = session->app;
     session_set_state(session, STREAMING_CONNECTING);
@@ -159,6 +176,11 @@ int session_worker(session_t *session) {
         session_set_state(session,STREAMING_ERROR);
         goto thread_cleanup;
     }
+    if (session->lab.auto_test && !session->lab.plan_len) {
+        streaming_error(session,GS_BAD_CONF,"Run a comparison with at least two eligible modes before the 15-minute test.");
+        session_set_state(session,STREAMING_ERROR);
+        goto thread_cleanup;
+    }
     const char *surround_params = NULL;
 #if TARGET_WEBOS
     if (session->config.stream.audioConfiguration == AUDIO_CONFIGURATION_51_SURROUND) {
@@ -170,6 +192,7 @@ int session_worker(session_t *session) {
                      ((session->lab.touch==3 || session->lab.sweep_left || session->lab.sweep_right) &&
                       !session->config.view_only ? 1 : 0);
 start_stream:
+    SDL_AtomicSet(&session->watchdogs,0);
     SDL_AtomicSet(&session->sample_start,0);
     SDL_AtomicSet(&session->sweep_sent,0);
     SDL_AtomicSet(&session->round_done,0);
@@ -177,7 +200,18 @@ start_stream:
     bool stop_now=session->interrupted;
     SDL_UnlockMutex(session->mutex);
     if (stop_now) goto thread_cleanup;
-    gs_limit_start(client, session->attempts || (session->lab.auto_test && session->lab.engine!=LAB_DIRECT));
+    bool resume=session->attempts || (session->lab.auto_test && session->lab.plan_at>0);
+    gs_limit_start(client,resume);
+    if ((resume && !same_game(client,session)) ||
+        (session->lab.auto_test && !resume && server->currentGame && server->currentGame!=appId)) {
+        streaming_error(session,GS_WRONG_STATE,"Reconnect stopped. Check that the paired PC is still running the same game.");
+        session_set_state(session,STREAMING_ERROR);
+        goto thread_cleanup;
+    }
+    SDL_LockMutex(session->mutex);
+    stop_now=session->interrupted;
+    SDL_UnlockMutex(session->mutex);
+    if (stop_now) goto thread_cleanup;
     SDL_AtomicSet(&session->target_rate,session->config.stream.bitrate);
     SDL_AtomicSet(&session->desired_rate,session->config.stream.bitrate);
     SDL_AtomicSet(&session->abr_state,0);
@@ -222,7 +256,7 @@ start_stream:
         streaming_error(session, GS_WRONG_STATE, "Player unavailable.");
         goto thread_cleanup;
     }
-    SS4S_PlayerSetVideoStatsEnabled(session->player, session->video_stats_enabled || session->lab.bench);
+    SS4S_PlayerSetVideoStatsEnabled(session->player, session->video_stats_enabled || session->lab.bench || session->lab.auto_test);
     SDL_UnlockMutex(session->mutex);
     SS4S_PlayerSetWaitAudioVideoReady(session->player, true);
     SS4S_PlayerSetViewportSize(session->player, app->ui.width, app->ui.height);
@@ -230,6 +264,8 @@ start_stream:
 
 #ifdef ML_LAB_IDR
     ml_lab_limit(session->lab.idr_limit);
+    ml_lab_fixed(session->lab.rate_mode==2);
+    (void)ml_lab_rtp_bytes();
 #endif
     // Keep the callback template immutable across A/B runs. Without DIRECT_SUBMIT
     // common-c uses its own bounded queue, decoder thread and shutdown protocol.
@@ -247,7 +283,15 @@ start_stream:
                                       &video,&audio,session,0,session,0);
     if (startResult != 0) {
         bool decoder_error = startResult == CALLBACKS_SESSION_ERROR_VDEC_UNSUPPORTED ||
-                             startResult == CALLBACKS_SESSION_ERROR_VDEC_ERROR;
+                             startResult == CALLBACKS_SESSION_ERROR_VDEC_ERROR ||
+                             (session->lab.engine>=LAB_RUST && (startResult==-304 || startResult==-302));
+        if (session->lab.auto_test && session->lab.engine>=LAB_RUST &&
+            (startResult==-304 || startResult==-305 || startResult==-307)) {
+            lab_test_mark(session->lab.engine,LAB_FAIL,startResult);
+            session_connection_callbacks_reset(session);
+            close_player(session);
+            if (retry_after_pause(session,false,true)) goto start_stream;
+        }
         if ((decoder_error && session->lab.fallback) || session->attempts) {
             session_connection_callbacks_reset(session);
             close_player(session);
@@ -255,7 +299,13 @@ start_stream:
         }
         session_set_state(session, STREAMING_ERROR);
         switch (startResult) {
-            case -301: case -302: case -303: case -304: case -305: case -306: case -307:
+            case -302:
+                streaming_error(session,startResult,"Rust handshake failed. Check Sunshine and the video format. Try H.264 or C - Direct.");
+                break;
+            case -304:
+                streaming_error(session,startResult,"Unsupported Rust media setup. Try H.264 with stereo audio or select C - Direct.");
+                break;
+            case -301: case -303: case -305: case -306: case -307:
                 streaming_error(session, startResult,
                     "Rust could not start (%d). Check the host or select Direct in Stream Engines.", startResult);
                 break;
@@ -317,6 +367,11 @@ start_stream:
     // Don't always reset status as error state should be kept
     session_set_state(session, STREAMING_NONE);
     thread_cleanup:
+    if (session->lab.auto_test && session->lab.plan_len) {
+        SDL_LockMutex(session->mutex);
+        lab_test_finish(session->lab.engine,streaming_errno,session->interrupted);
+        SDL_UnlockMutex(session->mutex);
+    }
     session_connection_callbacks_reset(session);
     close_player(session);
     if (client) gs_destroy(client);

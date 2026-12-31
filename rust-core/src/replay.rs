@@ -144,6 +144,113 @@ pub unsafe extern "C" fn ml_rs_replay(case: u32, out: *mut u32) -> i32 {
     }
 }
 
+/// Run the live Rust queues on the synthetic arrival timeline. Each sample
+/// has a 3 ms feed cost with one 85 ms simulated decoder stall at frame 60.
+/// Emit the identical timeline for the C scheduling function.
+/// # Safety
+/// out points to 4 counters, timeline to 120 pairs and rows to 4 triples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ml_rs_compare(
+    case: u32,
+    out: *mut u32,
+    timeline: *mut u32,
+    rows: *mut u32,
+) -> i32 {
+    if case > 8 || out.is_null() || timeline.is_null() || rows.is_null() {
+        return -1;
+    }
+    let result = std::panic::catch_unwind(|| {
+        let mut times = [[0u32; 2]; 120];
+        let mut len = 0;
+        let summary = trace(case, 120, |f| {
+            if len >= 120 {
+                return;
+            }
+            times[len] = [
+                f.timings.enqueue_time.as_micros() as u32,
+                (f.parsed_frame_type == moonlight_common::types::video::FrameType::Idr) as u32,
+            ];
+            len += 1;
+        })?;
+        if len == 0 || len != summary[2] as usize {
+            return None;
+        }
+        let mut stats = [[0u32; 3]; 4];
+        for (m, row) in stats.iter_mut().enumerate() {
+            let mut policy = crate::policy::Policy::new(5 + m as u32, 60);
+            let mut free = 0u32;
+            let mut previous = None;
+            let mut need_key = false;
+            for (i, &[arrival, k]) in times[..len].iter().enumerate() {
+                let key = k != 0;
+                if need_key && !key {
+                    continue;
+                }
+                let wait = free.saturating_sub(arrival);
+                let ahead = times[i + 1..len]
+                    .iter()
+                    .take_while(|x| x[0] <= free)
+                    .count();
+                if !key && (ahead >= policy.limit() || policy.stale(wait, key)) {
+                    need_key = true;
+                    row[2] += 1;
+                    continue;
+                }
+                need_key = false;
+                let delay = policy.delay(
+                    previous.map(|t| arrival.saturating_sub(t)),
+                    wait,
+                    ahead as u32,
+                );
+                previous = Some(arrival);
+                free = arrival + wait + delay + if i == 59 { 85000 } else { 3000 };
+                row[0] += 1;
+                row[1] += wait + delay;
+            }
+        }
+        Some((summary, times, stats))
+    });
+    let Ok(Some((summary, times, stats))) = result else {
+        return -1;
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(summary.as_ptr(), out, 4);
+        std::ptr::copy_nonoverlapping(times.as_ptr().cast(), timeline, 240);
+        std::ptr::copy_nonoverlapping(stats.as_ptr().cast(), rows, 12);
+    }
+    0
+}
+#[test]
+fn identical_trace_different_policies() {
+    for case in 0..9 {
+        let mut summary = [0; 4];
+        let mut times = [0; 240];
+        let mut rows = [0; 12];
+        assert_eq!(
+            unsafe {
+                ml_rs_compare(
+                    case,
+                    summary.as_mut_ptr(),
+                    times.as_mut_ptr(),
+                    rows.as_mut_ptr(),
+                )
+            },
+            0
+        );
+        assert!(rows.chunks_exact(3).all(|r| r[0] > 0 && r[0] <= summary[2]));
+        assert!(
+            times
+                .chunks_exact(2)
+                .take(summary[2] as usize)
+                .map(|x| x[0])
+                .is_sorted()
+        );
+        if case == 0 {
+            assert!(rows[3] < rows[9] && rows[5] > 0);
+        }
+    }
+}
+
 #[test]
 fn recovery_and_timing() {
     let mut elapsed = 0;

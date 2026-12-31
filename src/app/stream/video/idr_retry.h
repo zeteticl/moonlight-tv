@@ -29,3 +29,5 @@ static inline bool idr_retry_due(idr_retry_t *retry, bool new_loss, uint64_t now
 // Set before LiStartConnection. The decoder thread may drain the atomic counter.
 void ml_lab_limit(bool on);
 unsigned ml_lab_requests(void);
+unsigned ml_lab_key_delay(void);
+unsigned ml_lab_rtp_bytes(void);

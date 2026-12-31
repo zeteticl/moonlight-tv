@@ -9,6 +9,12 @@ typedef struct lab_options_t {
     int sweep_strength, sweep_period;
     int engine;
     bool rust_test, rust_diagnostics;
+    int rate_mode, overlay_period, suite;
+    bool protect_local, save_scores, guard_60;
+    char scores[5][168];
+    // Per-session only. Never use these values from a configuration file.
+    int plan[9], plan_len, plan_at;
+    int picture[9]; // subjective notes for the current comparison only
     bool adaptive_rate;
     int floor_mbps;
     int cap_mbps;

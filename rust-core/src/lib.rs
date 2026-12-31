@@ -6,6 +6,7 @@ mod integration;
 mod policy;
 mod replay;
 
+use moonlight_common::proto::stream::video::lab as transport;
 use moonlight_common::{
     crypto::rustcrypto::NO_TLS_CRYPTO_PROVIDER,
     proto::stream::{
@@ -74,6 +75,7 @@ pub struct Launch {
     limit_idr: u32,
     local_audio: u32,
     sops: u32,
+    rate_mode: u32,
 }
 #[repr(C)]
 pub struct Part {
@@ -102,10 +104,12 @@ pub struct Sink {
     cancelled: extern "C" fn() -> i32,
 }
 struct Session {
+    guard_60: bool,
     config: Config,
     settings: Settings,
     mode: u32,
     audio_mode: u32,
+    rate_mode: u32,
     details: bool,
     limit_idr: bool,
 }
@@ -181,10 +185,12 @@ impl Launch {
             )
             .ok()?;
         Some(Session {
+            guard_60: false,
             config,
             settings,
             mode: self.mode,
             audio_mode: self.audio_mode,
+            rate_mode: self.rate_mode,
             details: self.details != 0,
             limit_idr: self.limit_idr != 0,
         })
@@ -203,6 +209,9 @@ static VAR: AtomicU32 = AtomicU32::new(0);
 static FEATURES: AtomicU32 = AtomicU32::new(0);
 static DEPTH: AtomicU32 = AtomicU32::new(0);
 static AUDIO_MS: AtomicU32 = AtomicU32::new(0);
+static DRIVER_US: AtomicU32 = AtomicU32::new(0);
+static REASONS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static PENDING_IDR: AtomicU32 = AtomicU32::new(0);
 static RECOVERIES: AtomicU32 = AtomicU32::new(0);
 static OVERFLOW: AtomicU32 = AtomicU32::new(0);
 static SKIPPED: AtomicU32 = AtomicU32::new(0);
@@ -224,12 +233,22 @@ pub extern "C" fn ml_rs_stat(which: u32) -> u32 {
         7 => SKIPPED.load(Relaxed),
         8 => AUDIO_LOST.load(Relaxed),
         9 => ASSEMBLY_MAX.swap(0, Relaxed),
+        23 => transport::count(4),
+        24 => transport::last_age(),
+        25 => transport::key_delay(),
+        14 => DRIVER_US.swap(0, Relaxed),
+        15..=18 => transport::drain(which - 15),
+        19..=22 => REASONS[(which - 19) as usize].load(Relaxed),
         10..=13 => moonlight_common::proto::stream::video::lab::count((which - 10) as usize),
         _ => 0,
     }
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn ml_rs_idr() {
+    request(3);
+}
+fn request(reason: u32) {
+    PENDING_IDR.fetch_or(1 << reason, AcqRel);
     REFRESH.store(true, Release);
 }
 
@@ -283,9 +302,9 @@ fn submit(job: Job, sink: Sink, depth: u32) -> bool {
     (sink.video)(&pic) == 0
 }
 
-fn invalidate() {
+fn invalidate(reason: u32) {
     GENERATION.fetch_add(1, AcqRel);
-    REFRESH.store(true, Release);
+    request(reason);
 }
 fn video_worker(rx: sync::Receiver<Job>, sink: Sink, mut policy: Policy) {
     let mut last = None;
@@ -302,7 +321,7 @@ fn video_worker(rx: sync::Receiver<Job>, sink: Sink, mut policy: Policy) {
         let age = micros(job.queued.elapsed());
         if policy.stale(age, key) {
             SKIPPED.fetch_add(1, Relaxed);
-            invalidate();
+            invalidate(2);
             continue;
         }
         let delay = policy.delay(
@@ -318,8 +337,12 @@ fn video_worker(rx: sync::Receiver<Job>, sink: Sink, mut policy: Policy) {
             SKIPPED.fetch_add(1, Relaxed);
             continue;
         }
+        let queued = job.queued;
         if !submit(job, sink, depth) {
-            invalidate();
+            invalidate(1);
+        }
+        if policy.guarded() {
+            policy.handoff(micros(queued.elapsed()));
         }
     }
 }
@@ -381,7 +404,9 @@ async fn run(
     mut input: mpsc::Receiver<input::Command>,
 ) -> ResultCode {
     moonlight_common::proto::stream::video::lab::reset(cfg.details);
-    let policy = Policy::new(cfg.mode, cfg.settings.fps);
+    transport::configure(cfg.mode, cfg.rate_mode);
+    let mut policy = Policy::new(cfg.mode, cfg.settings.fps);
+    policy.set_guard(cfg.guard_60 && cfg.settings.fps == 60);
     let connecting = MoonlightStream::connect(
         cfg.config,
         cfg.settings,
@@ -475,10 +500,18 @@ async fn run(
                 })
             {
                 REFRESH.store(false, Release);
+                if PENDING_IDR.load(Acquire) == 0 {
+                    continue;
+                }
                 if stream.send_raw(Packet::RequestIdr).is_err() {
                     failure = true;
                     break;
                 }
+                let mask = PENDING_IDR.swap(0, AcqRel);
+                if mask != 0 {
+                    REASONS[mask.trailing_zeros() as usize].fetch_add(1, Relaxed);
+                }
+                transport::key_sent();
                 RECOVERIES.fetch_add(1, Relaxed);
                 last_idr = Some(Instant::now());
             }
@@ -498,21 +531,23 @@ async fn run(
                  if cmd.apply(&mut stream).is_err(){failure=true;break;}
               }
               event=stream.drive()=>match event{
-                Ok(Event::Video(Video::SignalIdr))=>{ml_rs_idr();}
+                Ok(Event::Video(Video::SignalIdr))=>{request(0);}
                 Ok(Event::Video(Video::OnFrame(frame)))=>{
                   let key=frame.parsed_frame_type==FrameType::Idr;
                   let index=frame.metadata.frame_index.0;
-                  if policy.recovery() && !key && prev_index.is_some_and(|n:u32|n.wrapping_add(1)!=index){invalidate();}
+                  if policy.recovery() && !key && prev_index.is_some_and(|n:u32|n.wrapping_add(1)!=index){invalidate(0);}
                   prev_index=Some(index);
                   let current=GENERATION.load(Acquire);
                   if current!=generation{waiting=true;generation=current;}
                   if waiting && !key{SKIPPED.fetch_add(1,Relaxed);ml_rs_idr();continue;}
-                  if key{waiting=false;REFRESH.store(false,Release);}
-                  let job=Job{frame,queued:Instant::now(),generation};
+                  if key{waiting=false;REFRESH.store(false,Release);PENDING_IDR.store(0,Release);}
+                  let queued=transport::dequeue(index).unwrap_or_else(Instant::now);
+                  DRIVER_US.fetch_max(micros(queued.elapsed()),Relaxed);
+                  let job=Job{frame,queued,generation};
                   DEPTH.fetch_add(1,AcqRel);
                   if vtx.try_send(job).is_err(){
                       DEPTH.fetch_sub(1,AcqRel);OVERFLOW.fetch_add(1,Relaxed);SKIPPED.fetch_add(1,Relaxed);
-                      invalidate();
+                      invalidate(2);
                   }
                 }
                 Ok(Event::Audio(Audio::OnFrame(f)))=>{
@@ -570,14 +605,15 @@ async fn guard_future<F: std::future::Future<Output = ResultCode>>(
 /// Arguments and strings remain valid until this returns. Sink functions
 /// must remain callable until ml_rs_stop has joined all three workers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ml_rs_start(launch: *const Launch, sink: *const Sink) -> i32 {
+pub unsafe extern "C" fn ml_rs_start_v2(launch: *const Launch, sink: *const Sink, guard: u32) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if launch.is_null() || sink.is_null() {
             return -301;
         }
-        let Some(session) = (unsafe { (*launch).copy() }) else {
+        let Some(mut session) = (unsafe { (*launch).copy() }) else {
             return -301;
         };
+        session.guard_60 = guard != 0;
         let sink = unsafe { *sink };
         let Ok(mut running) = RUNNING.lock() else {
             return -305;
@@ -600,6 +636,11 @@ pub unsafe extern "C" fn ml_rs_start(launch: *const Launch, sink: *const Sink) -
         ] {
             value.store(0, Relaxed);
         }
+        for r in &REASONS {
+            r.store(0, Relaxed);
+        }
+        PENDING_IDR.store(0, Relaxed);
+        DRIVER_US.store(0, Relaxed);
         for flag in [&STOP, &FAILED, &REFRESH] {
             flag.store(false, Release);
         }

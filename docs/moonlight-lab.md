@@ -4,14 +4,24 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.0.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.0.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.2.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.2.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
 
-## Dual Core 3.0.0
+## Dual Core 3.2.0 — 60 FPS guard
+
+**Settings → Stream Engines → 60 FPS guard** starts enabled. It takes effect on the next connection at 60 FPS. It leaves the chosen resolution, bitrate, codec, core and host settings alone. To compare, play the same scene twice at the same settings and switch only the guard.
+
+* Both engines pass a validated single contiguous video unit straight to the synchronous SS4S feed. Split units still use a checked reassembly buffer. At up to 1920 × 1080 this buffer starts at 128 KiB instead of 2 MiB and grows on demand up to 32 MiB.
+* Optional pacing waits are capped at 1 ms. A queue wait of at least 1 ms suppresses the extra delay. After a handoff lasting at least 8 ms, the next eight handoffs run without a pacing delay. Existing keyframe recovery and dependency rules stay active. This guard never drops alternate frames.
+* The live panel shows **Input FPS** and **Sent**. Sent counts successful submissions to the player per second. The TV can still buffer or drop frames after submission. **Late** counts accepted handoffs exceeding one frame period in the latest sample, including queue time. At 60 FPS that means more than 16.67 ms. Under this pressure the panel updates at most every two seconds while the counters keep sampling.
+* Stream logging or bitrate history adds `ML_FLOW_V1` with target FPS, guard state, sample duration, received and accepted frame counts, borrowed frames, late handoffs and peak handoff time. Divide either frame count by the sample duration in seconds to obtain its rate. Received follows the unique-frame switch. Borrowed counts avoided reassembly copies before the player returns its status.
+* Rebuild the Rust archive and client together. The versioned start entry point passes the guard setting to the Rust worker. Prepare the pinned sources again in a clean build directory to apply the offline replay repair-packet timestamp fix.
+
+## Performance & Diagnostics
 
 Choose **Settings → Menus & Profiles → Streaming preset → Manual**, then **Stream Engines → Streaming core and video mode**. Close Settings to save. Reconnect to apply. Existing Common C selections retain their IDs. The Action, Balanced, Cinema and Auto presets select Common C modes.
 
@@ -31,7 +41,33 @@ Queue limits are capacity, not a target delay. An overflowing video queue invali
 - **Settings → Auto Test → Run offline network test** passes 120 simulated frames per case through the Rust packetizer and receiver. Cases cover clean delivery, 1%, 3% and 5% packet removal, 5 and 20 ms jitter, reordering, and gaps of 3 or 18 frames. The receiver can rebuild missing data using forward error correction. This test uses no game, real network or TV decoder.
 - For a live test, enable **Run once on the next stream** and **Include four Rust modes**. Start a game on a paired PC. The client reconnects to the same game between modes, skips three warm-up samples per run and keeps the starting bitrate fixed. Disabling Rust or using NVIDIA GameStream selects five C modes. WebRTC still requires a relay and is skipped.
 - Leave both stick options off unless the game is in a safe offline scene. The optional sweeps send real controller input. Opening the menu, using the controller or losing focus cancels movement. View-only blocks it. Disconnect stops testing and leaves the game running on the host.
-- Review the results before applying a mode. The score uses submitted FPS, frame gaps and submission time. It excludes panel delay and perceived sharpness. A recommendation needs comparable complete runs. It does not switch the active engine without your choice.
+- Review the results before applying a mode. The score combines smoothness, delay, stability, recovery and app load as described below. It excludes panel delay and perceived sharpness. A recommendation needs comparable complete runs. It does not switch the active engine without your choice.
+
+### Comparing the same workload
+
+- **Video bitrate budget** defaults to Matched. For a 20 Mbps local target both cores request 16 Mbps for the initial video budget and pass 20 Mbps to the compatible Sunshine extension. Remote mode also reserves 500 kbps when possible. Engine default retains the native C or Rust policy. Fixed video requests the whole video budget without that extension. It can leave less room for packet repair and cannot force the encoder to produce a constant bitrate. Auto uses Matched with Sunshine and engine default with NVIDIA. Live comparisons force Matched unless Fixed video is selected.
+- **Audio delivery → Auto** uses the separate audio worker for Rust and all comparisons. Regular Common C streams use Direct. An existing explicit audio preference survives an update. When comparing modes on an upgraded TV, check this preference first.
+- **Hold bitrate for local or unclear delays** defaults on. When adaptive rate is enabled, evidence of app or decoder pressure and unexplained frame gaps reset the decrease and recovery streaks. High RTT above 45 ms with variation above 12 ms takes priority. Rust sequence gaps are compared with late arrivals and repairs within the sample. This is a heuristic and cannot determine where an individual packet was lost.
+- **Panel refresh** accepts 1, 2 or 5 seconds. At measured app CPU of at least 90%, updates are at least two seconds apart. Video sampling continues about once per second. The Settings performance panel measures input to submission, page build and last copy/present time. Physical display time is unavailable.
+- **Run offline network test** also applies all nine scheduling policies to each identical Rust receiver trace. The simulated player takes 3 ms per frame with one 85 ms stall at the 60th received frame. Lower waiting time can come at the expense of fewer submitted frames. Both C and Rust use their own pacing rules on this shared input. The C network stack and SS4S decoder are outside this simulation.
+
+### Live tests and results
+
+Choose 15, 30, 60, 120 or 180 seconds per mode. Run a full comparison first. Top two repeats the two highest eligible scores for 15 minutes each. Selected mode tests the manually selected engine for 30 minutes. These durations exclude warm-up and reconnection. Use the same PC, game and scene. Long tests compare the first and last two minutes, including the mean of the per-window queue peaks. The first slow sample is the first time submitted FPS falls below 90% of target. A scene change or frame limiter can also produce that observation.
+
+A failed handshake stops further attempts on the unavailable core. Some mode-specific startup failures can advance after confirming that the paired PC is still running the same game. Completed rows survive a failed attempt. Failed, skipped, timed out, cancelled and short rows cannot win. Cancellation, interrupted stick movement or inconsistent stream conditions prevent a recommendation. A single-mode stress test gives a report without recommending a winner.
+
+**Details** toggles the five component scores. Each is in the range 0 to 100. The index is the rounded weighted mean. If any completed mode has no CPU, recovery or player latency measurement, the comparison omits that measurement for every mode. Missing values appear as n/a. Recovery measures the interval across a gap or player pause to the next accepted frame. A keyframe acceptance still does not establish when that frame appeared on screen.
+
+| Component | Weight | Calculation |
+| --- | ---: | --- |
+| Smoothness | 30 | Submitted FPS as a percentage of target, capped at 100, divided by 1 plus the stall sample share and one quarter of the fractional excess of mean P95/P99 over one frame period |
+| Latency | 25 | 100 divided by 1 plus mean submit and available player delay in frame periods. Rust includes time waiting in both queues |
+| Stability | 20 | 100 times received frames divided by received frames plus five times frame gaps, twice player pauses and twice queue overflows |
+| Recovery | 15 | 100 divided by 1 plus mean recovery interval in units of 200 ms |
+| Efficiency | 10 | 100 divided by 1 plus mean app CPU in units of 100% and positive resident memory growth in units of 64 MiB |
+
+P95 and P99 average the per-sample percentiles of frame arrival intervals, capped at 100 ms. A stall sample has P99 at the cap, an interval over 1.5 seconds or a watchdog request. The **Your picture rating** choices in Auto Test are manual observations that clear on the next test or exit. They never affect the score. **Save test summaries on this TV** is off by default. It retains up to five short results without host or game names. Switching it off keeps existing entries. Retest runs a comparison on the next stream and clears both stick options. Apply selects only the video mode and Manual preset.
 
 ## Navigation and touch
 
@@ -85,6 +121,9 @@ The video thread queues up to 16 samples. The session worker flushes on the firs
 
 - `ML_SAMPLE_V1` groups the following records by connection number, mode (0 Direct, 1 Queued, 2 Adaptive, 3 Low delay, 4 Smooth, 5 Rust Standard, 6 Rust Low Delay, 7 Rust Adaptive, 8 Rust Recovery), sequence and elapsed milliseconds. Elapsed time restarts per connection. The cumulative `skipped` counter counts missing log samples. `ML_END_V1` records totals for the connection including samples since rotated out.
 - `ML_RUST_V1` requires **Stream Engines → Log Rust queue and recovery details** and either **Stream logging** or **Bitrate history**. `assembly_max_us` is the longest time from first packet to completed frame in the sampling window. The other fields are cumulative per connection. Compare successive samples to find increases in full queues, video skips, audio queue overflows, keyframe requests, video packets, sequence gaps, late or repeated packets, and repaired data shards. A late packet can fill a previous sequence gap. Sequence gaps alone do not establish permanent loss.
+- `ML_RUST_V2` uses interval counts, including separate loss, decoder, queue and watchdog keyframe requests. When several reasons merge into one packet the first in that order gets credit. The upstream queue capacity is 2, 1, 3 or 4 events in Standard, Low Delay, Adaptive or Recovery. Its peak includes a pending send. The decoder job queue is separate. In Recovery an oldest frame age of 55 ms with at least two pending frames can trigger early recovery while synchronised.
+- `ML_MEDIA_V1` includes the format masks used for negotiation, the selected format, RTP video bytes processed and compressed video bytes handed to the player. Their difference can include headers, FEC, discarded frames and sampling boundaries. It is not a complete network overhead measurement. It also includes cumulative IDR counts. A negative key acceptance time means there was no matched request and accepted keyframe in this interval. Common C tracks its instrumented loss retry site and reports no upstream Rust assembly age.
+- `ML_DIAG_V1` reports the pressure classification, recovery time, audio queue peak, audio callback P95 in 500 microsecond bins capped at 16 ms, maximum callback duration and trim count. When audio_valid is 1, av_submit_delta_ms estimates submitted audio duration minus submitted video frame count divided by target FPS for that sample. This estimates delivery imbalance only. It cannot measure audiovisual sync on the display. No audio or video content is stored.
 - `ML_DROP_V1` flags a fall of at least 30% between two consecutive measured windows when the first was at least 2 Mbps. For example, 24 to 16.8 Mbps qualifies. Warm-up and skipped windows break the comparison. This is a diagnostic threshold. A quiet scene alone can lower bitrate.
 - `ML_SENSOR_V1` records thermal zone 0 in degrees Celsius and CPU 0 frequency in MHz where accessible. Missing values use -1. These and the process figures are the most recent worker readings, so they may lag the video by a sample or more. Zone 0 may monitor another component. Correlation with a drop cannot establish thermal throttling.
 
@@ -134,13 +173,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.0.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.1.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.0.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.1.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

@@ -30,12 +30,16 @@ def prepare(archive):
         video = tree / "crates/proto/src/stream/video"
         stream = video / "stream.rs"
         depay = video / "depayloader.rs"
+        # Offline replay generates its own FEC. Its repair packets must carry
+        # the same RTP timestamp as the data shards, even after reordering.
+        change(video / "payloader.rs", "                    timestamp: 0,",
+               "                    timestamp,")
         # A single TV session owns this instrumentation. Counting happens only
         # after the upstream packet checks. No packet payloads are retained.
         (video / "lab.rs").write_bytes((ROOT / "lab_counters.rs").read_bytes())
         change(video / "mod.rs", "pub mod stream;", "pub mod stream;\npub mod lab;")
         change(depay, "        let frame_index = video_header.frame_index;",
-               "        super::lab::packet(rtp_header.sequence_number);\n"
+               "        super::lab::packet(rtp_header.sequence_number, unencrypted_packet.len());\n"
                "        let frame_index = video_header.frame_index;")
         anchor = ".reconstruct_data(&mut shards[0..(total_data_shards + total_parity_shards)])?;"
         change(depay, anchor, anchor + "\n            super::lab::repair(total_data_shards - data_shards);")
@@ -94,6 +98,34 @@ def prepare(archive):
         setup = tree / "crates/proto/src/stream/mod.rs"
         change(setup, "control_setup.port.unwrap_or(DEFAULT_VIDEO_PORT)",
                "control_setup.port.unwrap_or(moonlight_common_internal::ports::DEFAULT_CONTROL_PORT)")
+        server = tree / "crates/types/src/sdp/server.rs"
+        change(server, 'attribute.key == "sprop-parameter-sets=AAAAAU"',
+               'attribute.key.contains("sprop-parameter-sets=AAAAAU") || attribute.value.as_deref().is_some_and(|v| v.contains("sprop-parameter-sets=AAAAAU"))')
+        change(setup, "fn select_video_format(", "pub fn select_video_format(")
+        change(setup, "if client.intersects(VideoFormats::MASK_AV1)",
+               "if server.intersects(ServerCodecModeSupport::AV1_MAIN8 | ServerCodecModeSupport::AV1_MAIN10) && client.intersects(VideoFormats::MASK_AV1)")
+        change(setup, "} else if server.intersects(ServerCodecModeSupport::MASK_HEVC)",
+               "} else if server_sdp_video_formats.intersects(VideoFormats::MASK_H265) && server.intersects(ServerCodecModeSupport::MASK_HEVC)")
+        change(setup, "            StreamingConfig::Local,\n            self.server_version,",
+               "            self.client_settings.streaming_remotely,\n            self.server_version,")
+        change(setup, "        Ok((client_sdp, opus_config, negotiated_video_format))",
+               """        let mut client_sdp = client_sdp;
+        let rate = video::lab::budget(self.client_settings.bitrate,
+            self.client_settings.streaming_remotely == StreamingConfig::Remote);
+        client_sdp.initial_bitrate_kbps = Some(rate);
+        client_sdp.initial_peak_bitrate_kbps = Some(rate);
+        client_sdp.vqos_minium_bitrate_kbps = Some(rate);
+        client_sdp.vqos_maximum_bitrate_kbps = Some(rate);
+        if video::lab::fixed() { client_sdp.sunshine_configured_bitrate_kbps = None; }
+        Ok((client_sdp, opus_config, negotiated_video_format))""")
+        driver = tree / "crates/tokio/src/stream/driver.rs"
+        change(driver, "mpsc::channel(20)", "mpsc::channel(if name == \"video\" { moonlight_common_proto::stream::video::lab::capacity() } else { 20 })")
+        change(stream, "self.events.push_back(VideoStreamEvent::OnFrame(frame));",
+               "super::lab::assembled(frame_index.0);\n            self.events.push_back(VideoStreamEvent::OnFrame(frame));")
+        change(stream, "        self.do_idr_request()?;", """        if super::lab::pending(self.current_frame.is_some(), self.frames_first_seen.len(),
+                 self.frames_first_seen.values().min().map_or(0, |t| (now - *t).as_millis() as u32))
+        { self.idr_deadline = now; }
+        self.do_idr_request()?;""")
         tree.rename(ROOT / "upstream")
 
 

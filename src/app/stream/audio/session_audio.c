@@ -14,6 +14,7 @@ static session_t *session = NULL;
 static SS4S_Player *player = NULL;
 static OpusMSDecoder *decoder = NULL;
 static unsigned char *buffer = NULL;
+static int packet_us;
 static int frame_size = 0, unit_size = 0;
 
 AUDIO_INFO audio_stream_info;
@@ -28,6 +29,12 @@ static int aud_init(int audioConfiguration, const POPUS_MULTISTREAM_CONFIGURATIO
     (void) arFlags;
     memset(&audio_stream_info, 0, sizeof(audio_stream_info));
     session = context;
+    packet_us=opusConfig->sampleRate>0 ? (int)(1000000LL*opusConfig->samplesPerFrame/opusConfig->sampleRate) : 0;
+    SDL_AtomicSet(&session->audio_peak,0);
+    SDL_AtomicSet(&session->audio_feed_peak,0);
+    SDL_AtomicSet(&session->audio_duration,0);
+    SDL_AtomicSet(&session->audio_trim,0);
+    for(int i=0;i<33;i++) SDL_AtomicSet(&session->audio_hist[i],0);
     player = session->player;
     SS4S_AudioCodec codec = SS4S_AUDIO_PCM_S16LE;
     size_t codecDataLen = 0;
@@ -108,15 +115,34 @@ static void aud_buffers_free() {
     buffer = NULL;
 }
 
+static void audio_peak(SDL_atomic_t *peak,int v) {
+    int old;
+    while ((old=SDL_AtomicGet(peak))<v && !SDL_AtomicCAS(peak,old,v)) {}
+}
 static void aud_feed(char *sampleData, int sampleLength) {
-    if (session->lab.audio_queue == 2 && LiGetPendingAudioDuration() > 45) return;
+    const lab_options_t *l=&session->lab;
+    bool measure=l->auto_test || l->bench || l->history || l->dashboard;
+    int pending=(measure || l->audio_queue==2)?LiGetPendingAudioDuration():0;
+    if (measure) audio_peak(&session->audio_peak,pending);
+    if (l->audio_queue == 2 && pending > 45) {
+        if (measure) SDL_AtomicAdd(&session->audio_trim,1);
+        return;
+    }
+    uint64_t start=measure?LiGetMicroseconds():0;
     if (decoder != NULL) {
         int decode_len = opus_multistream_decode(decoder, (unsigned char *) sampleData, sampleLength,
                                                  (opus_int16 *) buffer, frame_size, 0);
         if (decode_len > 0 && decode_len <= frame_size)
             SS4S_PlayerAudioFeed(player, buffer, unit_size * decode_len);
+        else return;
     } else {
         SS4S_PlayerAudioFeed(player, (unsigned char *) sampleData, sampleLength);
+    }
+    if (measure) {
+        uint64_t dt=LiGetMicroseconds()-start;
+        audio_peak(&session->audio_feed_peak,dt>INT32_MAX?INT32_MAX:(int)dt);
+        SDL_AtomicAdd(&session->audio_hist[dt>=16000?32:(dt+499)/500],1);
+        SDL_AtomicAdd(&session->audio_duration,packet_us);
     }
 }
 

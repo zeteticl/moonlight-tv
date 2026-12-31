@@ -23,46 +23,113 @@
         .create_obj_cb = name##_page, .instance_size = sizeof(lv_fragment_t) \
     };
 
+// Keep one focus target and one wrapped text object per group. Construct
+// detailed summaries only on demand, even when the page cache is disabled.
+static void lab_summary_group(lv_event_t *event) {
+    lv_obj_t *dd=lv_event_get_target(event);
+    lv_obj_t *label=lv_event_get_user_data(event);
+    int group=lv_dropdown_get_selected(dd);
+    char s[1024]={0};
+    bool tests=lv_obj_has_flag(dd,LV_OBJ_FLAG_USER_1);
+    int start=(group-1)*3;
+    if(!group) snprintf(s,sizeof(s),"Select three modes to view their latest results.");
+    else if (start>=LAB_MODE_COUNT) {
+        for(int i=0;i<5;i++) {
+            const char *row=app_configuration->lab.scores[i];
+            if (*row) snprintf(s+strlen(s),sizeof(s)-strlen(s),"%s%d. %s",*s?"\n":"",i+1,row);
+        }
+        if(!*s) snprintf(s,sizeof(s),"No saved tests. Enable Save test summaries before a live test.");
+    } else for(int i=start;i<start+3 && i<LAB_MODE_COUNT;i++) {
+        char line[250];
+        if(tests) lab_test_report(i,line,sizeof(line));
+        else lab_last_run(i,line,sizeof(line));
+        snprintf(s+strlen(s),sizeof(s)-strlen(s),"%s%s",*s?"\n":"",line);
+    }
+    lv_label_set_text(label,s);
+}
+static void lab_summary_picker(lv_obj_t *v,bool tests) {
+    lv_obj_t *dd=lv_dropdown_create(v);
+    lv_obj_set_width(dd,LV_PCT(100));
+    if (tests) lv_obj_add_flag(dd,LV_OBJ_FLAG_USER_1);
+#ifdef ML_DUAL_CORE
+    const char *options="Show results\nDirect / Queued / Adaptive\nLow delay / Smooth / Rust Standard\nRust Low Delay / Adaptive / Recovery";
+#else
+    const char *options="Show results\nDirect / Queued / Adaptive\nLow delay / Smooth";
+#endif
+    lv_dropdown_set_options(dd,options);
+    if(tests) lv_dropdown_add_option(dd,"Five saved summaries",LV_DROPDOWN_POS_LAST);
+    lv_obj_t *label=pref_desc_label(v,"Select a group to see the latest results.",true);
+    lv_obj_add_event_cb(dd,lab_summary_group,LV_EVENT_VALUE_CHANGED,label);
+}
+
 START(engines)
 #ifdef ML_DUAL_CORE
     CHOICE("Streaming core and video mode",engine,
            {"C - Direct",0},{"C - Queued",1},{"C - Adaptive",2},{"C - Low delay",3},{"C - Smooth",4},
            {"Rust Standard",5},{"Rust Low Delay",6},{"Rust Adaptive",7},{"Rust Recovery",8});
     NOTE("Rust is experimental. Use Sunshine or Apollo. For NVIDIA GameStream or a failed connection, select C - Direct.");
-    NOTE("Rust Standard queues up to 4 frames. Low Delay queues 2 and requests a new keyframe if video falls behind.");
-    NOTE("Rust Adaptive varies pacing up to 3.5 ms. Recovery allows 4.5 ms and requests a keyframe after a frame gap.");
+    NOTE("Rust Standard holds 4 jobs in its decoder queue. Low Delay holds 2 and requests a fresh frame if it falls behind.");
+    NOTE("Rust Adaptive varies pacing up to 3.5 ms. Recovery allows 4.5 ms and can request a keyframe early when multiple frames remain incomplete.");
     NOTE("With the retry limit on, Recovery waits 200 ms between keyframe requests. Other Rust modes wait 300 ms.");
     CHECK("Log Rust queue and recovery details",rust_diagnostics);
     NOTE("Also enable Stream logging or Bitrate history in Moonlight Lab. Includes queue overflows and skipped frames.");
 #else
     CHOICE("Common C video mode",engine,{"Direct",0},{"Queued",1},{"Adaptive",2},{"Low delay",3},{"Smooth",4});
 #endif
+    CHECK("60 FPS guard",guard_60);
+    NOTE("At 60 FPS, skip extra frame copies when possible and limit pacing waits to 1 ms. Turn off to compare on the next stream.");
     NOTE("For a controlled test, set Menus & Profiles to Manual. Changes apply at the next connection.");
     NOTE("Common C modes only. Direct feeds video on arrival. Queued moves decoding work to a separate thread.");
     NOTE("Adaptive waits up to 2 ms for early frames. Smooth allows 5 ms. Low delay skips the wait and clears sustained backlogs sooner.");
-    CHOICE("Audio delivery",audio_queue,{"Direct",0},{"Queued",1},{"Trim above 45 ms",2});
+    CHOICE("Video bitrate budget",rate_mode,{"Matched",0},{"Engine default",1},{"Fixed video",2},{"Auto by host",3});
+    NOTE("Matched reserves space for recovery. Fixed video requests the full target before network overhead. Actual Mbps varies with the scene.");
+    NOTE("Auto uses Matched on Sunshine and the engine default on NVIDIA. The C default already matches. Auto Test uses Matched unless you select Fixed video.");
+    CHOICE("Audio delivery",audio_queue,{"Direct",0},{"Queued",1},{"Trim above 45 ms",2},{"Auto",3});
+    NOTE("Auto queues audio for Rust and Auto Test. Regular C streams use Direct. If audio stalls, switch Direct to Queued.");
     NOTE("Trim skips queued audio when it falls behind. You may hear gaps.");
     CHECK("Compare completed runs",compare);
     NOTE("Keeps the last run per mode in memory until exit. Use the same game, FPS and bitrate. Gaps count missing frame numbers.");
-    if (l->compare) {
-        char line[192];
-        for (int i=0; i<LAB_MODE_COUNT; ++i) {
-            lab_last_run(i,line,sizeof(line));
-            pref_desc_label(v,line,true);
-        }
-    }
+    if (l->compare) lab_summary_picker(v,false);
 END(engines)
 
+static void lab_picture_select(lv_event_t *event) {
+    lv_obj_t *dd=lv_event_get_target(event);
+    lv_obj_t *rating=lv_event_get_user_data(event);
+    unsigned i=lv_dropdown_get_selected(dd);
+    if(i<LAB_MODE_COUNT) lv_dropdown_set_selected(rating,app_configuration->lab.picture[i]);
+}
+static void lab_picture_rate(lv_event_t *event) {
+    lv_obj_t *mode=lv_event_get_user_data(event);
+    unsigned i=lv_dropdown_get_selected(mode);
+    if(i<LAB_MODE_COUNT) app_configuration->lab.picture[i]=lv_dropdown_get_selected(lv_event_get_target(event));
+}
+static void lab_picture_controls(lv_obj_t *v) {
+    pref_title_label(v,"Your picture rating");
+    lv_obj_t *mode=lv_dropdown_create(v), *rating=lv_dropdown_create(v);
+    lv_obj_set_width(mode,LV_PCT(100));
+    lv_obj_set_width(rating,LV_PCT(100));
+    lv_dropdown_clear_options(mode);
+    for(int i=0;i<LAB_MODE_COUNT;i++) lv_dropdown_add_option(mode,lab_engine_name(i),LV_DROPDOWN_POS_LAST);
+    lv_dropdown_set_options_static(rating,"Unrated\nClear\nOccasional blur\nFrequent blocks");
+    lv_dropdown_set_selected(rating,app_configuration->lab.picture[0]);
+    lv_obj_add_event_cb(mode,lab_picture_select,LV_EVENT_VALUE_CHANGED,rating);
+    lv_obj_add_event_cb(rating,lab_picture_rate,LV_EVENT_VALUE_CHANGED,mode);
+    pref_desc_label(v,"Choose a mode and rate what you saw. Ratings stay separate from scores and clear on the next test or exit.",false);
+}
 START(auto_test)
     CHECK("Run once on the next stream",auto_test);
 #ifdef ML_DUAL_CORE
     CHECK("Include four Rust modes",rust_test);
-    NOTE("Start a game on the paired PC. Test 5 Common C modes, then 4 Rust modes if enabled. NVIDIA GameStream only runs C.");
+    NOTE("Compare modes runs 5 Common C modes and optionally 4 Rust modes on a paired PC. NVIDIA GameStream only runs C.");
     NOTE("Lab reconnects to the same game between modes. Video and controls pause during each reconnect.");
 #else
     NOTE("Start a game on the paired PC. Lab tests five Common C modes. Video and controls pause during each reconnect.");
 #endif
-    CHOICE("Measure each mode for",test_seconds,{"15 seconds",15},{"30 seconds",30},{"60 seconds",60},{"120 seconds",120});
+    CHOICE("Next test",suite,{"Compare modes",0},{"Top two - 15 min each",1},{"Selected mode - 30 min",2});
+    NOTE("Top two requires a comparable test since launch. Selected mode uses Stream Engines, ignoring presets. Disconnect ends the test.");
+    CHOICE("Comparison time per mode",test_seconds,{"Quick - 15 seconds",15},{"30 seconds",30},{"Standard - 60 seconds",60},{"120 seconds",120},{"Extended - 180 seconds",180});
+    CHECK("Save test summaries on this TV",save_scores);
+    NOTE("Keep five summaries, newest first. No PC or game names. Turning this off stops new saves and keeps previous entries.");
     CHECK("Left stick - move side to side",sweep_left);
     CHECK("Right stick - turn side to side",sweep_right);
     NOTE("Optional input for this test only. Use a safe offline scene. The game may move your character. For camera tests use the right stick alone.");
@@ -71,18 +138,12 @@ START(auto_test)
     CHECK("Start by moving right",sweep_reverse);
     NOTE("Opening the menu, losing focus or using the controller stops automatic movement for all remaining runs. View-only blocks movement.");
     NOTE("Use a repeating scene. Each run skips three warm-up samples and keeps the same starting bitrate. Adaptive rate, presets and retries are paused.");
-    NOTE("Choose Disconnect to stop. Lab leaves the game running on the PC. Results stay in memory until the next test or exit.");
+    NOTE("Disconnect leaves the game running on the PC. Completed rows stay available until the next test or exit.");
     pref_header(v,"Live test results");
-    for (int i=0; i<LAB_MODE_COUNT; ++i) {
-        char summary[210];
-        lab_test_report(i,summary,sizeof(summary));
-        pref_desc_label(v,summary,true);
-    }
-#ifndef ML_DUAL_CORE
-    pref_desc_label(v,"Rust - Skipped. This build has no webOS Rust core.",true);
-#endif
+    lab_summary_picker(v,true);
+    lab_picture_controls(v);
     pref_desc_label(v,"WebRTC - Skipped. Requires a PC relay and a compatible client.",true);
-    NOTE("Score = 100 x submitted FPS / target FPS (up to 1) x received frame share / (1 + mean submit time / frame budget). Higher is better.");
+    NOTE("Score out of 100 weights smoothness 30%, delay 25%, stability 20%, recovery 15% and app load 10%. Missing categories are excluded for all modes.");
     NOTE("P95 is the mean of each sample's 95th percentile arrival interval. Submit includes queue and player feed. Screen delay is excluded.");
 #ifdef ML_DUAL_CORE
     replay_controls(v);
@@ -91,6 +152,8 @@ END(auto_test)
 
 START(recover)
     CHECK("Adaptive bitrate",adaptive_rate);
+    CHECK("Hold bitrate for local or unclear delays",protect_local);
+    NOTE("Hold the rate when the TV queue backs up or a gap has no network evidence. High RTT with jitter can still reduce it.");
     NOTE("Allows live bitrate requests to a compatible paired PC. Other hosts show a suggested rate only. The cap also limits the starting rate.");
     CHOICE("Minimum rate",floor_mbps,{"2 Mbps",2},{"5 Mbps",5},{"8 Mbps",8},{"10 Mbps",10});
     CHOICE("Maximum rate",cap_mbps,{"Use stream setting",0},{"10 Mbps",10},{"15 Mbps",15},{"20 Mbps",20},{"30 Mbps",30},{"40 Mbps",40},{"60 Mbps",60});
@@ -107,11 +170,14 @@ END(recover)
 
 START(monitor)
     CHECK("Detailed Performance panel",dashboard);
+    CHOICE("Panel refresh",overlay_period,{"1 second",1},{"2 seconds",2},{"5 seconds",5});
+    NOTE("Refresh slows to at least 2 seconds at 90% app CPU. Logging still samples about once per second.");
+    NOTE("Audio P95 measures processing time, capped at 16 ms. A/V sent compares audio duration with frames sent at target FPS per sample. It cannot measure lip sync.");
     CHECK("FPS history",graph);
     NOTE("Each point shows received FPS as a share of target FPS. The graph holds 60 samples, about one minute.");
     CHECK("Show troubleshooting hints",hints);
     NOTE("P95 and P99 are frame arrival intervals in ms. Values at 100 include longer waits. Queue peak counts waiting frames.");
-    NOTE("Feed measures time inside the player call. It excludes time to display. Frame gaps can occur during recovery.");
+    NOTE("Input FPS counts received frames. Sent FPS counts frames accepted by the player, not frames displayed. Late counts handoffs longer than one frame, including queue time.");
     NOTE("Enable App CPU and memory in Moonlight Lab for process load, memory change and available sensors. Zone 0 may measure a different component.");
     CHECK("Quick video mode in the stream menu",quick);
     NOTE("Cycle video modes for your next connection. This selects Manual and leaves the current stream unchanged.");

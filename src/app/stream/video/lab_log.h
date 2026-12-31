@@ -13,11 +13,18 @@ typedef struct {
     uint64_t copy_us, feed_us, bytes;
     uint32_t arrivals, pauses, refreshes, retries;
     uint32_t max_queue_us;
+    uint32_t fast_frames, over_budget, peak_handoff_us, target_fps, received;
+    bool guard_60;
     int mode, target, advised, depth, p95, p99, resets;
     int cpu_pct, rss_kib, temp_c, mhz;
     uint32_t assembly_max, queue_full, video_skipped, audio_skipped;
     uint32_t packets, seq_gaps, late, fec;
-    bool queued, warmup, rust_details;
+    uint32_t driver_us, driver_peak, incomplete, oldest_ms, last_frame, loss_idr, decoder_idr, queue_idr, watchdog;
+    uint32_t total[8], recovered_ms, recovered_n, rtp_bytes;
+    uint32_t client_formats, server_formats, selected_format, idr_total[4];
+    int complete_age, key_delay;
+    int pressure, budget, audio_peak, audio_feed_peak, audio_p95, audio_trim, av_delta;
+    bool queued, warmup, rust_details, audio_valid;
 } lab_window_t;
 
 typedef struct {

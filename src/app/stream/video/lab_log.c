@@ -188,7 +188,7 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
                 log->prev_rate >= 2.0 && rate * 10.0 <= log->prev_rate * 7.0;
     uint32_t ms = s->ms, gaps = s->gaps;
     lab_log_summary_t *summary = &log->summary;
-    char out[1536];
+    char out[3072];
     int n = 0;
 #define APPEND(...) do { \
     int count = snprintf(out + n, sizeof(out) - n, __VA_ARGS__); \
@@ -200,8 +200,31 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
     if (w->rust_details && (log->bench || log->history)) {
         APPEND("ML_RUST_V1 assembly_max_us=%u queue_full=%u skipped_video=%u skipped_audio=%u idr=%u "
                "packets=%u seq_gaps=%u late_or_repeat=%u fec_repaired=%u\n",
-               w->assembly_max,w->queue_full,w->video_skipped,w->audio_skipped,w->retries,
-               w->packets,w->seq_gaps,w->late,w->fec);
+               w->assembly_max,w->total[0],w->total[1],w->total[2],w->total[3],
+               w->total[4],w->total[5],w->total[6],w->total[7]);
+        APPEND("ML_RUST_V2 driver_max_us=%u driver_peak=%u incomplete_max=%u oldest_ms=%u last_frame=%u "
+               "packets=%u seq_gaps=%u late_or_repeat=%u fec_repaired=%u queue_full=%u skipped_video=%u skipped_audio=%u "
+               "loss_idr=%u decoder_idr=%u queue_idr=%u watchdog_idr=%u\n",
+               w->driver_us,w->driver_peak,w->incomplete,w->oldest_ms,w->last_frame,
+               w->packets,w->seq_gaps,w->late,w->fec,w->queue_full,w->video_skipped,w->audio_skipped,
+               w->loss_idr,w->decoder_idr,w->queue_idr,w->watchdog);
+    }
+    if (log->history || log->bench) {
+        APPEND("ML_FLOW_V1 guard=%d fps_target=%u duration_ms=%u received=%u accepted=%u "
+               "borrowed=%u late=%u peak_handoff_us=%u\n",
+               w->guard_60,w->target_fps,ms,w->received,s->submitted,w->fast_frames,
+               w->over_budget,w->peak_handoff_us);
+        APPEND("ML_MEDIA_V1 client_formats=%u server_formats=%u chosen=%u rtp_video_bytes=%u "
+               "submitted_payload_bytes=%" PRIu64 " complete_age_ms=%d key_accept_ms=%d "
+               "loss_idr_total=%u decoder_idr_total=%u queue_idr_total=%u watchdog_idr_total=%u\n",
+               w->client_formats,w->server_formats,w->selected_format,w->rtp_bytes,w->bytes,
+               w->complete_age,w->key_delay,w->idr_total[0],w->idr_total[1],w->idr_total[2],w->idr_total[3]);
+        const char *reason[]={"steady","network","local","uncertain"};
+        APPEND("ML_DIAG_V1 pressure=%s budget=%d watchdog=%u recovery_ms=%u recoveries=%u "
+               "audio_valid=%d audio_queue_max_ms=%d audio_feed_max_us=%d audio_p95_us=%d "
+               "audio_trim=%d av_submit_delta_ms=%d\n",
+               reason[w->pressure&3],w->budget,w->watchdog,w->recovered_ms,w->recovered_n,
+               w->audio_valid,w->audio_peak,w->audio_feed_peak,w->audio_p95,w->audio_trim,w->av_delta);
     }
     // V1 counts every decode unit, including repeats that reached the decoder.
     if (log->bench) {

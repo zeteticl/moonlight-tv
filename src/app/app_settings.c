@@ -106,7 +106,10 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->lab.graph = true;
     config->lab.compare = true;
     config->lab.hints = true;
-    config->lab.audio_queue = 0;
+    config->lab.audio_queue = 3; // Auto
+    config->lab.protect_local = true;
+    config->lab.guard_60 = true;
+    config->lab.overlay_period = 1;
     config->lab.touch = 0;
     config->lab.gestures = true;
     config->lab.pinch = false;
@@ -216,6 +219,16 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "lab_sweep_reverse", config->lab.sweep_reverse);
     ini_write_int(fp, "lab_test_seconds", config->lab.test_seconds);
     ini_write_int(fp, "lab_engine", config->lab.engine);
+    ini_write_int(fp, "lab_budget", config->lab.rate_mode);
+    ini_write_int(fp, "lab_overlay_period", config->lab.overlay_period);
+    ini_write_bool(fp, "lab_protect_local", config->lab.protect_local);
+    ini_write_bool(fp, "lab_guard_60", config->lab.guard_60);
+    ini_write_bool(fp, "lab_save_scores", config->lab.save_scores);
+    for(int i=0;i<5;i++) if(config->lab.scores[i][0]) {
+        char key[32];
+        snprintf(key,sizeof(key),"lab_score_%d",i);
+        ini_write_string(fp,key,config->lab.scores[i]);
+    }
     ini_write_bool(fp, "lab_rust_test", config->lab.rust_test);
     ini_write_bool(fp, "lab_rust_diagnostics", config->lab.rust_diagnostics);
     ini_write_bool(fp, "lab_adaptive_rate", config->lab.adaptive_rate);
@@ -479,10 +492,26 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
     } else if (INI_NAME_MATCH("lab_test_seconds")) {
         int secs=0;
         set_int(&secs,value);
-        config->lab.test_seconds=(secs==15 || secs==60 || secs==120) ? secs : 30;
+        config->lab.test_seconds=(secs==15 || secs==60 || secs==120 || secs==180) ? secs : 30;
     } else if (INI_NAME_MATCH("lab_engine")) {
         set_int(&config->lab.engine, value);
         if (config->lab.engine < 0 || config->lab.engine >= LAB_MODE_COUNT) config->lab.engine = 0;
+    } else if (INI_NAME_MATCH("lab_budget")) {
+        int v=0; set_int(&v,value);
+        config->lab.rate_mode=(v>=0 && v<=3)?v:0;
+    } else if (INI_NAME_MATCH("lab_overlay_period")) {
+        int v=0; set_int(&v,value);
+        config->lab.overlay_period=(v==2||v==5)?v:1;
+    } else if (INI_NAME_MATCH("lab_guard_60")) {
+        config->lab.guard_60=INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_protect_local")) {
+        config->lab.protect_local=INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_save_scores")) {
+        config->lab.save_scores=INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_score_0")||INI_NAME_MATCH("lab_score_1")||
+               INI_NAME_MATCH("lab_score_2")||INI_NAME_MATCH("lab_score_3")||INI_NAME_MATCH("lab_score_4")) {
+        int slot=name[strlen(name)-1]-'0';
+        snprintf(config->lab.scores[slot],sizeof(config->lab.scores[slot]),"%s",value);
     } else if (INI_NAME_MATCH("lab_rust_test")) {
         config->lab.rust_test = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_rust_diagnostics")) {
@@ -518,7 +547,7 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         config->lab.hints = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_audio_queue")) {
         set_int(&config->lab.audio_queue, value);
-        if (config->lab.audio_queue < 0 || config->lab.audio_queue > 2) config->lab.audio_queue = 0;
+        if (config->lab.audio_queue < 0 || config->lab.audio_queue > 3) config->lab.audio_queue = 0;
     } else if (INI_NAME_MATCH("lab_touch")) {
         set_int(&config->lab.touch, value);
         if (config->lab.touch < 0 || config->lab.touch > 3) config->lab.touch = 0;

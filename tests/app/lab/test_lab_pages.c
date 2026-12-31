@@ -130,6 +130,8 @@ int main(int argc,char **argv) {
                 controls++;
             }
         }
+        // Changing the group updates the wrapped label. Measure the new scroll extent.
+        lv_obj_update_layout(container);
         lv_obj_scroll_to_y(container,lv_obj_get_scroll_bottom(container),LV_ANIM_OFF);
         lv_obj_update_layout(container);
         CHECK(lv_obj_get_scroll_bottom(container)<=1);
@@ -161,6 +163,22 @@ int main(int argc,char **argv) {
         CHECK(lv_msgbox_get_active_btn(dialog)==0);
         lv_msgbox_close(dialog);
     }
+    runs[0].tested=true;
+    runs[0].elapsed=1800000;
+    lab_span_add(&runs[0].start,120000,7100,400000000,88,99345);
+    lab_span_add(&runs[0].end,120000,7000,380000000,99,99445);
+    runs[2].status=LAB_FAIL; runs[2].error=-304;
+    lab_rank(runs);
+    lv_obj_t *partial=lab_result_page(runs,0);
+    lv_obj_update_layout(partial);
+    CHECK(lv_obj_get_scroll_right(lv_msgbox_get_content(partial))<=1);
+    CHECK(!strcmp(lv_btnmatrix_get_btn_text(lv_msgbox_get_btns(partial),1),"Apply video mode"));
+    CHECK(!strcmp(lv_btnmatrix_get_btn_text(lv_msgbox_get_btns(partial),2),"Details"));
+    lab_toggle_details(partial);
+    lv_obj_update_layout(partial);
+    CHECK(lv_obj_get_scroll_right(lv_msgbox_get_content(partial))<=1);
+    lab_toggle_details(partial);
+    lv_msgbox_close(partial);
     runs[1].motion_incomplete=true;
     lv_obj_t *bad=lab_result_page(runs,0);
     lv_obj_update_layout(bad);

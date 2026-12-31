@@ -48,7 +48,11 @@ int main(void) {
     char report[512];
     w.rust_details=true;
     w.assembly_max=1190;
-    w.video_skipped=2;
+    w.video_skipped=w.total[1]=2;
+    w.driver_us=41800;
+    w.pressure=2;
+    w.target_fps=60; w.guard_60=true; w.received=60;
+    w.fast_frames=45; w.over_budget=3; w.peak_handoff_us=17800;
     for (int mask = 0; mask < 8; ++mask) {
         lab_log_open(&log, ".", mask & 1, mask & 2, mask & 4, 1);
         CHECK(lab_log_active(&log) == !!mask && !log.file);
@@ -70,6 +74,11 @@ int main(void) {
         CHECK(!!strstr(buf,"queued=1 max_wait_us=4500") == !!(mask&2));
         CHECK(!!strstr(buf,"mbps=24.000") == !!(mask&2));
         CHECK(!!strstr(buf,"ML_RUST_V1 assembly_max_us=1190 queue_full=0 skipped_video=2") == !!(mask&3));
+        CHECK(!!strstr(buf,"ML_RUST_V2 driver_max_us=41800") == !!(mask&3));
+        CHECK(!!strstr(buf,"ML_MEDIA_V1 client_formats=") == !!(mask&3));
+        CHECK(!!strstr(buf,"ML_DIAG_V1 pressure=local") == !!(mask&3));
+        CHECK(!!strstr(buf,"ML_FLOW_V1 guard=1 fps_target=60 duration_ms=1000 received=60 accepted=59 "
+                           "borrowed=45 late=3 peak_handoff_us=17800") == !!(mask&3));
         CHECK(!!strstr(buf,"ML_PROCESS_V1 duration_ms=1000 cpu_pct=124.0 rss_kib=56789") == !!(mask&4));
         CHECK(!!strstr(buf,"ML_SENSOR_V1 zone0_c=-1 cpu0_mhz=700") == !!(mask&4));
     }

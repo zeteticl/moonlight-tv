@@ -7,6 +7,7 @@ typedef struct {
     settings_controller_t *owner;
     lv_obj_t *switches[8], *cache, *summary, *stats, *run[4];
     bool *flags[8];
+    lv_obj_t *advanced[6];
 } performance_pane_t;
 
 static void init(lv_fragment_t *f,void *args) {
@@ -15,6 +16,10 @@ static void init(lv_fragment_t *f,void *args) {
 
 static void status(performance_pane_t *p) {
     lab_options_t *l=&app_configuration->lab;
+    for(int i=0;i<6;i++) if(p->advanced[i]) {
+        if(l->ui_diagnostics) lv_obj_clear_flag(p->advanced[i],LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(p->advanced[i],LV_OBJ_FLAG_HIDDEN);
+    }
     char text[512];
     SDL_snprintf(text,sizeof(text),"%s%s. %s Reopen Settings to refresh existing controls.",
         menu_profile_name(l->menu_mode),menu_custom(l) ? " (customized)" : "",
@@ -33,10 +38,10 @@ static void status(performance_pane_t *p) {
         "UI avg / P95 / max   %u / %u / %u ms (%u samples)\n"
         "Held-key stalls %u   Shared frames %u   Discarded %u   Over 2 s %u\n"
         "Pages built %u   Cache hits %u   Last switch %.2f ms\n"
-        "Last frame setup and copy %.2f ms   Present %.2f ms   Merged redraws %u",
+        "Last render %.2f ms (copy %.2f ms, present %.2f ms)   Merged redraws %u",
         mean,ui_timing_p95(&menu_timing),peak,menu_timing.count,menu_timing.stalls,
         menu_timing.merged,menu_timing.discarded,menu_timing.late,menu_timing.builds,
-        menu_timing.hits,menu_timing.build_us/1000.,menu_timing.copy_us/1000.,
+        menu_timing.hits,menu_timing.build_us/1000.,(menu_timing.copy_us+menu_timing.present_us)/1000.,menu_timing.copy_us/1000.,
         menu_timing.present_us/1000.,menu_timing.frames);
     lv_label_set_text(p->stats,text);
 }
@@ -120,13 +125,13 @@ static lv_obj_t *create(lv_fragment_t *f,lv_obj_t *parent) {
     pref_desc_label(view,"Reuses recent pages until you change a setting or close Settings. Dynamic reports are rebuilt.",false);
     pref_header(view,"UI diagnostics");
     lv_obj_t *diag=pref_checkbox(view,"Advanced UI diagnostics",&l->ui_diagnostics,false);
-    lv_obj_add_event_cb(diag,refresh,LV_EVENT_VALUE_CHANGED,p);
-    pref_checkbox(view,"Show timing in the Settings header",&l->ui_overlay,false);
-    action(view,"Refresh readings",refresh,p);
-    action(view,"Reset readings",reset,p);
-    p->stats=pref_desc_label(view,"",true);
-    pref_desc_label(view,"Shared frames count extra inputs before the same frame. Discarded counts stale repeats and invalid timestamps. Times exclude the physical display.",true);
-    pref_desc_label(view,"The last 32 samples measure the first pending input to frame submission. P95 covers 95% of those samples. Panel delay is excluded. A held-key stall lasts at least 100 ms.",true);
+    lv_obj_add_event_cb(diag,refresh,LV_EVENT_CLICKED,p);
+    p->advanced[0]=pref_checkbox(view,"Show timing in the Settings header",&l->ui_overlay,false);
+    p->advanced[1]=action(view,"Refresh readings",refresh,p);
+    p->advanced[2]=action(view,"Reset readings",reset,p);
+    p->advanced[3]=p->stats=pref_desc_label(view,"",true);
+    p->advanced[4]=pref_desc_label(view,"Shared frames count extra inputs before the same frame. Discarded counts stale repeats and invalid timestamps. Times exclude the physical display.",true);
+    p->advanced[5]=pref_desc_label(view,"The last 32 samples measure the first pending input to frame submission. P95 covers 95% of those samples. Panel delay is excluded. A held-key stall lasts at least 100 ms.",true);
     status(p);
     return view;
 }

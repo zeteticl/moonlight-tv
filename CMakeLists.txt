@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.19)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 option(MOONLIGHT_LAB_IN_PLACE "Replace the original webOS client and reuse its configuration" OFF)
-set(MOONLIGHT_VERSION "3.0.0")
+set(MOONLIGHT_VERSION "3.2.0")
 set(MOONLIGHT_RUST_ARCHIVE "" CACHE FILEPATH "ARM static library from rust-core (enables Dual Core)")
 if (MOONLIGHT_LAB_IN_PLACE)
     set(MOONLIGHT_LAB_TITLE "Moonlight Lab Main")

@@ -198,7 +198,7 @@ bool ui_dispatch_userevent(app_t *app, int which, void *data1, void *data2) {
                 return true;
             }
             case USER_STREAM_FINISHED: {
-                if (!streaming_errno) lv_async_call(lab_show_results,NULL);
+                if (lab_test_ready()) { lv_async_call(lab_show_results,NULL); return true; }
                 if (streaming_errno != 0) {
                     session_error();
                     break;
@@ -352,11 +352,14 @@ static SDL_AssertState app_assertion_handler_ui(const SDL_AssertData *data, void
 static void lab_result_clicked(lv_event_t *event) {
     lv_obj_t *dialog=lv_event_get_current_target(event);
     int mode=(int)(intptr_t)lv_event_get_user_data(event);
-    if (lv_msgbox_get_active_btn(dialog)==1 && mode==-2) {
+    int choice=lv_msgbox_get_active_btn(dialog);
+    if (choice==2) { lab_toggle_details(dialog); return; }
+    if ((choice==1 && mode==-2) || choice==3) {
         app_configuration->lab.sweep_left=false;
         app_configuration->lab.sweep_right=false;
+        app_configuration->lab.suite=0;
         app_configuration->lab.auto_test=true;
-    } else if (lv_msgbox_get_active_btn(dialog)==1 && mode>=0 && mode<LAB_MODE_COUNT) {
+    } else if (choice==1 && mode>=0 && mode<LAB_MODE_COUNT) {
         app_configuration->lab.engine=mode;
         app_configuration->lab.profile=0;
         if (!settings_save(app_configuration)) {
@@ -375,8 +378,23 @@ static void lab_show_results(void *unused) {
     lab_result_t runs[LAB_MODE_COUNT];
     int best=lab_test_completed(runs);
     if (best<0) return;
+    lab_options_t *l=&app_configuration->lab;
+    bool comparable=lab_can_apply(runs);
+    if (l->save_scores) {
+        memmove(l->scores[1],l->scores[0],sizeof(l->scores[0])*4);
+        int n=0;
+        for (int i=0;i<lab_result_count(runs);i++) n+=runs[i].status==LAB_COMPLETE;
+        if(comparable) snprintf(l->scores[0],sizeof(l->scores[0]),
+             "%s %d/100 | %d modes | %ds | %dp %s | %.1f Mbps target",
+             lab_engine_name(best),lab_index(&runs[best]),n,(int)(runs[best].elapsed/1000),
+             runs[best].height,runs[best].codec,runs[best].target_kbps/1000.);
+        else snprintf(l->scores[0],sizeof(l->scores[0]),"No ranking | %d completed",n);
+        if(!settings_save(app_configuration)) {
+            snprintf(l->scores[0],sizeof(l->scores[0]),"Storage unavailable. This test was not saved.");
+        }
+    }
     lv_obj_t *dialog=lab_result_page(runs,best);
-    if (lab_validity(runs)!=LAB_VALID) best=-2;
+    if (!comparable) best=-2;
     lv_obj_add_event_cb(dialog,lab_result_clicked,LV_EVENT_VALUE_CHANGED,(void *)(intptr_t)best);
 }
 

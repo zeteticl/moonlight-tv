@@ -14,7 +14,7 @@ typedef struct {
     uint8_t key[16], iv[4];
     uint32_t width, height, fps, bitrate, packet_size, formats, codecs;
     uint32_t encryption, remote, space, range, channels, mask, mode;
-    uint32_t audio_mode, details, limit_idr, local_audio, sops;
+    uint32_t audio_mode, details, limit_idr, local_audio, sops, rate_mode;
 } rs_launch_t;
 
 typedef struct { const uint8_t *data; uint32_t len, kind; } rs_part_t;
@@ -30,7 +30,7 @@ typedef struct {
     void (*feedback)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
     int (*cancelled)(void);
 } rs_sink_t;
-extern int ml_rs_start(const rs_launch_t *, const rs_sink_t *);
+extern int ml_rs_start_v2(const rs_launch_t *, const rs_sink_t *, uint32_t);
 extern void ml_rs_stop(void);
 extern void ml_rs_idr(void);
 
@@ -119,8 +119,8 @@ int rust_start(session_t *s,int mask,CONNECTION_LISTENER_CALLBACKS *cb) {
         .bitrate=cfg->bitrate,.packet_size=cfg->packetSize,.formats=cfg->supportedVideoFormats,
         .codecs=si->serverCodecModeSupport,.encryption=cfg->encryptionFlags,.remote=cfg->streamingRemotely,
         .space=cfg->colorSpace,.range=cfg->colorRange,.channels=CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(cfg->audioConfiguration),
-        .mask=mask,.mode=s->lab.engine,.details=s->lab.rust_diagnostics && (s->lab.bench || s->lab.history),
-        .audio_mode=s->lab.audio_queue,.limit_idr=s->lab.idr_limit,
+        .mask=mask,.mode=s->lab.engine,.details=s->lab.adaptive_rate || s->lab.bench || s->lab.history,
+        .audio_mode=s->lab.audio_queue,.rate_mode=s->lab.rate_mode,.limit_idr=s->lab.idr_limit,
         .local_audio=s->config.local_audio,.sops=s->config.sops
     };
     memcpy(launch.key,cfg->remoteInputAesKey,sizeof(launch.key));
@@ -129,7 +129,7 @@ int rust_start(session_t *s,int mask,CONNECTION_LISTENER_CALLBACKS *cb) {
     owner=s;
     listener=cb;
     atomic_store(&routing,true);
-    int result=ml_rs_start(&launch,&sink);
+    int result=ml_rs_start_v2(&launch,&sink,s->lab.guard_60);
     volatile unsigned char *p=(volatile unsigned char *)&launch;
     for (size_t i=0;i<sizeof(launch);i++) p[i]=0;
     if (result) rust_stop();

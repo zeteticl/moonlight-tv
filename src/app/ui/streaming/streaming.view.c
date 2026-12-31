@@ -140,7 +140,7 @@ lv_obj_t *streaming_scene_create(lv_fragment_t *self, lv_obj_t *parent) {
     controller->stats_items.audio = stat_label(stats, "Audio");
 
     controller->stats_items.rtt = stat_label(stats, "Network RTT");
-    controller->stats_items.net_fps = stat_label(stats, "Network framerate");
+    controller->stats_items.net_fps = stat_label(stats, "Input FPS");
     controller->stats_items.drop_rate = stat_label(stats, "Video frame gaps");
     controller->stats_items.host_latency = stat_label(stats, "Host processing latency");
     controller->stats_items.vdec_latency = stat_label(stats, "Decoder latency");

@@ -899,6 +899,7 @@ static int load_server_status(GS_CLIENT hnd, PSERVER_DATA server) {
 
         server->paired = pairedText != NULL && strcmp(pairedText, "1") == 0;
         server->currentGame = currentGameText == NULL ? 0 : (int) strtol(currentGameText, NULL, 0);
+        server->serverInfo.serverCodecModeSupport = (uint32_t)serverCodecModeSupport;
         server->supports4K = serverCodecModeSupport != 0;
         server->supportsHdr = serverCodecModeSupport & 0x200;
         server->serverMajorVersion = (int) strtol(server->serverInfo.serverInfoAppVersion, NULL, 0);

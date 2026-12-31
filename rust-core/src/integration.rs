@@ -87,8 +87,9 @@ fn four_modes_reject_reconnect_stream_media_and_stop() {
             limit_idr: 1,
             local_audio: 0,
             sops: 0,
+            rate_mode: 0,
         };
-        let rc = unsafe { ml_rs_start(&config, &sink) };
+        let rc = unsafe { ml_rs_start_v2(&config, &sink, 0) };
         ml_rs_stop();
         assert!(
             server.join().unwrap(),
@@ -162,6 +163,10 @@ fn positive(mut config: Launch) {
     tcp.set_nonblocking(true).unwrap();
     let url = CString::new(format!("rtsp://{}", tcp.local_addr().unwrap())).unwrap();
     config.url = url.as_ptr();
+    // The PC only advertises H.264 in DESCRIBE, although the TV and
+    // cached server mask also allow HEVC.
+    config.formats |= VideoFormats::H265.bits();
+    config.codecs |= ServerCodecModeSupport::HEVC.bits();
     config.encryption = 0;
     // The synthetic host emits fixed-size 1392 + 16 byte datagrams.
     config.remote = StreamingConfig::Local as u32;
@@ -281,7 +286,7 @@ fn positive(mut config: Launch) {
         }
         (commands, controls, i)
     });
-    let result = unsafe { ml_rs_start(&config, &sink) };
+    let result = unsafe { ml_rs_start_v2(&config, &sink, 1) };
     let start = Instant::now();
     if result == 0 {
         ml_rs_idr();
@@ -305,4 +310,42 @@ fn positive(mut config: Launch) {
         counts.0 >= 3 && counts.1 >= 3 && counts.2 >= 3 && history.1 > 0,
         "{history:?} counts={counts:?}"
     );
+}
+
+#[test]
+fn negotiation_and_driver_backpressure() {
+    use moonlight_common::proto::stream::select_video_format as select;
+    use moonlight_common::types::video::VideoFormat as F;
+    let host = ServerCodecModeSupport::H264
+        | ServerCodecModeSupport::HEVC
+        | ServerCodecModeSupport::HEVC_MAIN10
+        | ServerCodecModeSupport::AV1_MAIN8;
+    let tv = VideoFormats::H264
+        | VideoFormats::H265
+        | VideoFormats::H265_MAIN10
+        | VideoFormats::AV1_MAIN8;
+    assert_eq!(select(host, VideoFormats::H264, tv), F::H264);
+    assert_eq!(select(host, VideoFormats::H265, tv), F::H265Main10);
+    assert_eq!(
+        select(host, VideoFormats::H265, tv - VideoFormats::H265_MAIN10),
+        F::H265
+    );
+    assert_eq!(select(host, VideoFormats::AV1_MAIN8, tv), F::Av1Main8);
+    assert_eq!(
+        select(ServerCodecModeSupport::H264, VideoFormats::H265, tv),
+        F::H264
+    );
+    transport::configure(6, 0);
+    assert_eq!(transport::budget(20000, false), 16000);
+    assert_eq!(transport::budget(20000, true), 15500);
+    assert_eq!(transport::capacity(), 1);
+    transport::assembled(11);
+    thread::sleep(Duration::from_millis(40));
+    let age = micros(transport::dequeue(11).unwrap().elapsed());
+    assert!(Policy::new(6, 60).stale(age, false));
+    assert!(!transport::pending(true, 3, 55));
+    transport::configure(8, 2);
+    assert_eq!(transport::budget(20000, false), 20000);
+    assert!(transport::pending(true, 3, 55));
+    assert!(!transport::pending(true, 3, 54));
 }

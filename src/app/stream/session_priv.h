@@ -28,6 +28,7 @@ struct session_t {
     bool sweep_active;
     uint32_t sweep_last;
     short sweep_mask;
+    SDL_atomic_t audio_peak, audio_feed_peak, audio_hist[33], audio_duration, audio_trim, watchdogs;
     SDL_atomic_t last_video, target_rate, desired_rate, abr_state;
     SDL_atomic_t cpu_pct, rss_kib, thermal, mhz;
     bool recover_pending;

@@ -46,7 +46,7 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
                                           l->remember == 2 ? gs_app->id : 0) : 0;
         if (!profile) profile = session->config.stream.fps >= 60 ? 2 : 3;
     }
-    if (profile) {
+    if (profile && !l->auto_test) {
         l->engine = profile == 1 ? LAB_LOW : profile == 2 ? LAB_ADAPT : LAB_SMOOTH;
         l->priority = profile - 1;
     }
@@ -55,8 +55,10 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
         app->settings.lab.auto_test = false;
         app->settings.lab.sweep_left = app->settings.lab.sweep_right = false;
         if (session->config.view_only) l->sweep_left=l->sweep_right=false;
-        lab_test_start();
-        l->engine=LAB_DIRECT;
+        app->settings.lab.suite=0;
+        lab_test_start(l);
+        if(l->plan_len) memset(app->settings.lab.picture,0,sizeof(l->picture));
+        if(l->rate_mode!=2) l->rate_mode=0;
         l->dashboard=l->compare=l->pin_stats=true;
         l->profile=l->remember=l->retry=0;
         l->recents=l->adaptive_rate=l->fallback=false;
@@ -64,6 +66,8 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
         l->watchdog=true;
     }
     if (!l->auto_test) l->sweep_left=l->sweep_right=false;
+    if(l->rate_mode==3) l->rate_mode=server->isGfe?1:0;
+    if(l->audio_queue==3) l->audio_queue=(l->auto_test || l->engine>=LAB_RUST)?1:0;
     l->queued_video = l->engine != LAB_DIRECT;
     if (l->adaptive_rate && l->cap_mbps && session->config.stream.bitrate > l->cap_mbps * 1000)
         session->config.stream.bitrate = l->cap_mbps * 1000;
@@ -72,23 +76,10 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
     session->audio_cap = app->ss4s.audio_cap;
     session->video_cap = app->ss4s.video_cap;
     session->server = serverdata_clone(server);
-    // The flags seem to be the same to supportedVideoFormats, use it for now...
-    session->server->serverInfo.serverCodecModeSupport = 0;
-    if (session->config.stream.supportedVideoFormats & VIDEO_FORMAT_H264) {
-        session->server->serverInfo.serverCodecModeSupport |= SCM_H264;
-    }
-    if (session->config.stream.supportedVideoFormats & VIDEO_FORMAT_H265) {
-        session->server->serverInfo.serverCodecModeSupport |= SCM_HEVC;
-        if (session->config.stream.supportedVideoFormats & VIDEO_FORMAT_H265_MAIN10) {
-            session->server->serverInfo.serverCodecModeSupport |= SCM_HEVC_MAIN10;
-        }
-    }
-    if (session->config.stream.supportedVideoFormats & VIDEO_FORMAT_AV1_MAIN8) {
-        session->server->serverInfo.serverCodecModeSupport |= SCM_AV1_MAIN8;
-    }
-    if (session->config.stream.supportedVideoFormats & VIDEO_FORMAT_AV1_MAIN10) {
-        session->server->serverInfo.serverCodecModeSupport |= SCM_AV1_MAIN10;
-    }
+    // The server mask is independent of the decoder mask. Some legacy hosts
+    // omit it. In that case allow baseline formats subject to SDP verification.
+    if (!session->server->serverInfo.serverCodecModeSupport)
+        session->server->serverInfo.serverCodecModeSupport = SCM_H264 | SCM_HEVC | SCM_AV1_MAIN8;
     session->app_id = gs_app->id;
     session->app_name = strdup(gs_app->name);
     session->video_stats_enabled = streaming_stats_shown();
@@ -209,7 +200,7 @@ void session_set_video_stats_enabled(session_t *session, bool enabled) {
     if (session != NULL) {
         SDL_LockMutex(session->mutex);
         session->video_stats_enabled = enabled;
-        if (session->player != NULL && !session->lab.bench) {
+        if (session->player != NULL && !session->lab.bench && !session->lab.auto_test) {
             SS4S_PlayerSetVideoStatsEnabled(session->player, enabled);
         }
         SDL_UnlockMutex(session->mutex);
