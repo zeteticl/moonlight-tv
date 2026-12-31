@@ -39,6 +39,33 @@ session_t *session_create(app_t *app, const CONFIGURATION *config, const SERVER_
     session_config_init(app, &session->config, server, config);
     session->app = app;
     session->lab = config->lab;
+    lab_options_t *l = &session->lab;
+    int profile = l->profile;
+    if (profile == 4) {
+        profile = l->remember ? lab_lookup(config->slots, lab_host_key(server->uuid),
+                                          l->remember == 2 ? gs_app->id : 0) : 0;
+        if (!profile) profile = session->config.stream.fps >= 60 ? 2 : 3;
+    }
+    if (profile) {
+        l->engine = profile == 1 ? LAB_LOW : profile == 2 ? LAB_ADAPT : LAB_SMOOTH;
+        l->priority = profile - 1;
+    }
+    if (l->auto_test) {
+        app->settings.lab.auto_test = false;
+        app->settings.lab.sweep_left = app->settings.lab.sweep_right = false;
+        if (session->config.view_only) l->sweep_left=l->sweep_right=false;
+        lab_test_start();
+        l->engine=LAB_DIRECT;
+        l->dashboard=l->compare=l->pin_stats=true;
+        l->profile=l->remember=l->retry=0;
+        l->recents=l->adaptive_rate=l->fallback=false;
+        l->unique_frames=true;
+        l->watchdog=true;
+    }
+    if (!l->auto_test) l->sweep_left=l->sweep_right=false;
+    l->queued_video = l->engine != LAB_DIRECT;
+    if (l->adaptive_rate && l->cap_mbps && session->config.stream.bitrate > l->cap_mbps * 1000)
+        session->config.stream.bitrate = l->cap_mbps * 1000;
     session->display_width = app->ui.width;
     session->display_height = app->ui.height;
     session->audio_cap = app->ss4s.audio_cap;
@@ -99,6 +126,14 @@ void session_interrupt(session_t *session, bool quitapp, streaming_interrupt_rea
     }
     SDL_LockMutex(session->mutex);
     if (session->interrupted) {
+        SDL_UnlockMutex(session->mutex);
+        return;
+    }
+    if (!quitapp && session->state == STREAMING_STREAMING && session->attempts < session->lab.retry &&
+        (reason == STREAMING_INTERRUPT_NETWORK || reason == STREAMING_INTERRUPT_WATCHDOG ||
+         reason == STREAMING_INTERRUPT_DECODER)) {
+        session->recover_pending = true;
+        SDL_CondSignal(session->cond);
         SDL_UnlockMutex(session->mutex);
         return;
     }
@@ -187,22 +222,24 @@ void streaming_display_size(session_t *session, short width, short height) {
     session->display_height = height;
 }
 
+static void set_player_area(session_t *session, SS4S_VideoRect *dst) {
+    if (!session || (session->video_cap.transform & SS4S_VIDEO_CAP_TRANSFORM_UI_COMPOSITING)) return;
+    SDL_LockMutex(session->mutex);
+    if (session->player && session->state == STREAMING_STREAMING)
+        SS4S_PlayerVideoSetDisplayArea(session->player, NULL, dst);
+    SDL_UnlockMutex(session->mutex);
+}
+
 void streaming_enter_fullscreen(session_t *session) {
-    if (!session->player) {
-        return;
-    }
-    if ((session->video_cap.transform & SS4S_VIDEO_CAP_TRANSFORM_UI_COMPOSITING) == 0) {
-        SS4S_PlayerVideoSetDisplayArea(session->player, NULL, NULL);
-    }
+    set_player_area(session,NULL);
 }
 
 void streaming_enter_overlay(session_t *session, int x, int y, int w, int h) {
+    if (!session) return;
     app_set_mouse_grab(&session->app->input, false);
     session_set_mouse_grab(session, false);
-    SS4S_VideoRect dst = {x, y, w, h};
-    if ((session->video_cap.transform & SS4S_VIDEO_CAP_TRANSFORM_UI_COMPOSITING) == 0) {
-        SS4S_PlayerVideoSetDisplayArea(session->player, NULL, &dst);
-    }
+    SS4S_VideoRect dst = {x,y,w,h};
+    set_player_area(session,&dst);
 }
 
 void streaming_set_hdr(session_t *session, bool hdr) {

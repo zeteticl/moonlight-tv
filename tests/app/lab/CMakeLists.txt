@@ -24,4 +24,31 @@ add_executable(test_metrics test_metrics.c "${tv}/src/app/stream/video/lab_log.c
 target_include_directories(test_metrics PRIVATE "${tv}/src/app/stream/video")
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/log-test")
 add_test(NAME metrics COMMAND test_metrics WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/log-test")
+add_executable(test_lab_policy test_lab_policy.c)
+target_include_directories(test_lab_policy PRIVATE "${tv}/src/app")
+add_test(NAME engine_comparison COMMAND test_lab_policy)
+target_compile_definitions(lvgl PUBLIC LV_USE_FRAGMENT=1)
+add_executable(test_lab_pages test_lab_pages.c "${tv}/src/app/ui/settings/panes/pref_obj.c")
+target_include_directories(test_lab_pages PRIVATE "${tv}/src/app" "${tv}/src/app/ui/settings/panes")
+target_link_libraries(test_lab_pages PRIVATE lvgl)
+foreach(w IN ITEMS 1280 1920 3840 1080)
+    add_test(NAME settings_${w} COMMAND test_lab_pages ${w})
+endforeach()
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    set(driver "${CMAKE_CURRENT_BINARY_DIR}/menu_driver.c")
+    set(settings "${tv}/src/app/ui/settings")
+    add_custom_command(OUTPUT "${driver}"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/menu_driver_test.py" "${driver}"
+        DEPENDS menu_driver_test.py test_lab_pages.c
+            "${settings}/settings.controller.c" "${settings}/settings.controller.h"
+            "${settings}/panes/lab.pane.c" "${settings}/panes/performance.pane.c"
+            "${settings}/menu_benchmark.c" "${tv}/src/app/lvgl/ext/lv_child_group.c"
+        VERBATIM)
+    add_executable(test_menu_driver "${driver}" "${settings}/panes/pref_obj.c")
+    target_include_directories(test_menu_driver PRIVATE "${tv}/src/app" "${settings}/panes")
+    target_link_libraries(test_menu_driver PRIVATE lvgl)
+    add_test(NAME menu_driver COMMAND test_menu_driver 1920)
+    set_tests_properties(menu_driver PROPERTIES TIMEOUT 60)
+endif()
 add_subdirectory(../stream/recovery replay)

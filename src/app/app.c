@@ -3,6 +3,10 @@
 #include <assert.h>
 #include "lvgl/lv_sdl_drv_input.h"
 #include "lvgl/lv_disp_drv_app.h"
+#include "lvgl/menu_schedule.h"
+#include "lvgl/menu_runtime.h"
+
+lab_options_t *menu_trial;
 #include "lvgl/util/lv_app_utils.h"
 
 #include "app.h"
@@ -140,9 +144,17 @@ void app_deinit(app_t *app) {
 }
 
 void app_run_loop(app_t *app) {
+    uint32_t start = SDL_GetTicks();
     app_process_events(app);
+    lab_options_t *opts=menu_current();
+    lv_app_batch_begin(!app->session && opts->merge_updates,
+                       !app->session && (opts->ui_diagnostics || opts->ui_overlay || menu_trial));
     lv_task_handler();
-    SDL_Delay(1);
+    lv_app_batch_end();
+    uint32_t age = app->ui.disp ? lv_disp_get_inactive_time(app->ui.disp) : UINT32_MAX;
+    opts=menu_current(); // A timer may have ended the trial.
+    SDL_Delay(menu_wait_ms(opts->menu_mode, app->session != NULL ||
+                           !opts->dynamic_poll, age, SDL_GetTicks() - start));
 }
 
 static void cancel_screen_input(app_t *app) {
@@ -271,12 +283,6 @@ static int app_event_filter(void *userdata, SDL_Event *event) {
         case SDL_CONTROLLERTOUCHPADUP:
         case SDL_CONTROLLERSENSORUPDATE:
         case SDL_TEXTINPUT: {
-            if (event->type == SDL_MOUSEMOTION) {
-                bool updated = app_text_input_state_update(&app->ui.input);
-                if (updated && !app->ui.input.text_input_active && app->session != NULL) {
-                    session_screen_keyboard_closed(app->session);
-                }
-            }
             if (!app_ui_is_opened(&app->ui) && app->session != NULL) {
                 session_handle_input_event(app->session, event);
                 return 0;
@@ -311,8 +317,13 @@ static int app_event_filter(void *userdata, SDL_Event *event) {
 
 void app_process_events(app_t *app) {
     SDL_PumpEvents();
+    // Grabbed hardware mice bypass SDL_MOUSEMOTION.
+    if (app_text_input_state_update(&app->ui.input) && app->session && session_has_input(app->session)) {
+        session_screen_keyboard_closed(app->session);
+    }
     SDL_FilterEvents(app_event_filter, app);
     if (app->session != NULL) {
+        session_update_connection_notice(app->session);
         session_update_touchpad_tap_hold(app->session);
     }
 }

@@ -1,0 +1,136 @@
+#include <lvgl.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lvgl/menu_schedule.h"
+#include <stdio.h>
+#include "lab_options.h"
+#include "stream/video/lab_policy.h"
+static struct { lab_options_t lab; } config;
+#define app_configuration (&config)
+static void lab_last_run(int i,char *s,size_t n) {
+    lab_result_t r={.height=1080,.fps=60};
+    lab_record(&r,1000,60,0,2450000,21,5);
+    lab_summary(s,n,i,&r);
+}
+static void lab_test_report(int i,char *s,size_t n) {
+    lab_result_t r={.height=1080,.fps=60,.submitted=60,.submit_us=60000};
+    lab_record(&r,1000,60,0,2450000,21,5);
+    lab_test_line(s,n,i,&r);
+}
+#include "lab_pages.h"
+#include "ui/streaming/lab_results.h"
+#define CHECK(x) do { if(!(x)) {fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;} } while(0)
+static void flush(lv_disp_drv_t *d,const lv_area_t *a,lv_color_t *b) {
+    (void)a;(void)b;lv_disp_flush_ready(d);
+}
+int main(int argc,char **argv) {
+    CHECK(argc==2);
+    for (int mode=-1; mode<=4; ++mode) {
+        CHECK(menu_wait_ms(mode,true,500,0)==1);
+        CHECK(menu_wait_ms(mode,false,0,0)<menu_wait_ms(mode,false,500,0));
+        CHECK(menu_wait_ms(mode,false,0,120)==1);
+    }
+    CHECK(menu_wait_ms(2,false,500,1)==9);
+    menu_navigation_t nav={0};
+    CHECK(!menu_defer(&nav,UINT32_MAX-20,true));
+    CHECK(menu_defer(&nav,40,true));
+    CHECK(!menu_defer(&nav,50,false));  // Finger tap interrupts the hold.
+    CHECK(!menu_defer(&nav,60,true));
+    CHECK(!menu_defer(&nav,60+MENU_SETTLE_MS,true));
+    int w=atoi(argv[1]);
+    lv_init();
+    static lv_disp_drv_t driver;
+    static lv_disp_draw_buf_t buffer;
+    static lv_color_t pixels[3840*20];
+    lv_disp_draw_buf_init(&buffer,pixels,NULL,3840*20);
+    lv_disp_drv_init(&driver);
+    driver.draw_buf=&buffer;
+    driver.flush_cb=flush;
+    driver.hor_res=w;
+    driver.ver_res=w==1080?1920:w*9/16;
+    driver.dpi=w/6;
+    CHECK(lv_disp_drv_register(&driver));
+    lv_obj_t *container=lv_obj_create(lv_scr_act());
+    lv_obj_set_size(container,LV_PCT(64),LV_PCT(90));
+    lv_obj_set_flex_flow(container,LV_FLEX_FLOW_COLUMN);
+    const lv_fragment_class_t *classes[]={&settings_pane_engines_cls,&settings_pane_recover_cls,
+        &settings_pane_monitor_cls,&settings_pane_touch_cls,&settings_pane_layout_cls,&settings_pane_auto_test_cls};
+    // Exceed the small list buffer midway, then edit the original input.
+    char long_name[425];
+    memset(long_name,'Q',sizeof(long_name)-1);
+    long_name[sizeof(long_name)-1]=0;
+    int value=22;
+    pref_dropdown_int_entry_t choices[]={{"One",11},{long_name,22},{"Three",33}};
+    lv_obj_t *dd=pref_dropdown_int(container,choices,3,&value,NULL);
+    long_name[0]='X';
+    CHECK(lv_dropdown_get_option_cnt(dd)==3 && lv_dropdown_get_selected(dd)==1);
+    CHECK(strncmp(lv_dropdown_get_options(dd),"One\nQQ",6)==0);
+    lv_dropdown_set_selected(dd,2);
+    lv_event_send(dd,LV_EVENT_VALUE_CHANGED,NULL);
+    CHECK(value==33);
+    lv_obj_del(dd);
+    lv_group_t *g=lv_group_create();
+    unsigned controls=0;
+    for (int n=0;n<120;n++) {
+        config.lab.compare=true;
+        lv_fragment_t *f=lv_fragment_create(classes[n%6],NULL);
+        lv_obj_t *view=lv_fragment_create_obj(f,container);
+        lv_obj_update_layout(view);
+        CHECK(lv_obj_get_width(view)<=lv_obj_get_width(container));
+        int last=-1;
+        for (int i=0;i<lv_obj_get_child_cnt(view);i++) {
+            lv_obj_t *o=lv_obj_get_child(view,i);
+            CHECK(lv_obj_get_width(o)<=lv_obj_get_width(view));
+            CHECK(lv_obj_get_y(o)>last);
+            last=lv_obj_get_y(o)+lv_obj_get_height(o)-1;
+            if (lv_obj_is_group_def(o)) lv_group_add_obj(g,o);
+            if (lv_obj_check_type(o,&lv_checkbox_class)) {
+                lv_obj_add_state(o,LV_STATE_CHECKED);
+                lv_event_send(o,LV_EVENT_CLICKED,NULL);
+                controls++;
+            } else if(lv_obj_check_type(o,&lv_dropdown_class)) {
+                lv_dropdown_set_selected(o,1);
+                lv_event_send(o,LV_EVENT_VALUE_CHANGED,NULL);
+                controls++;
+            }
+        }
+        lv_obj_scroll_to_y(container,lv_obj_get_scroll_bottom(container),LV_ANIM_OFF);
+        lv_obj_update_layout(container);
+        CHECK(lv_obj_get_scroll_bottom(container)<=1);
+        CHECK(lv_group_get_obj_count(g)>0);
+        lv_group_remove_all_objs(g);
+        CHECK(lv_group_get_obj_count(g)==0);
+        lv_fragment_del(f);
+        CHECK(lv_obj_get_child_cnt(container)==0);
+        lv_obj_scroll_to_y(container,0,LV_ANIM_OFF);
+    }
+    lv_group_del(g);
+    CHECK(config.lab.engine==1 && config.lab.touch==1 && config.lab.sidebar && config.lab.dashboard);
+    lab_result_t runs[LAB_MODE_COUNT]={0};
+    for(int i=0;i<LAB_MODE_COUNT;i++) {
+        runs[i]=(lab_result_t){.fps=60,.width=1920,.height=1080,.target_kbps=20000,
+            .submitted=60,.submit_us=60000+i*12000,.codec="H265",.sweep=true};
+        lab_record(&runs[i],1000,60,0,2200000,22,5);
+    }
+    for(int j=0;j<5;j++) {
+        lv_obj_t *dialog=lab_result_page(runs,j);
+        lv_obj_update_layout(dialog);
+        lv_area_t a;
+        lv_obj_get_coords(lv_msgbox_get_btns(dialog),&a);
+        CHECK(a.x1>=0 && a.y1>0 && a.x2<w && a.y2<driver.ver_res);
+        CHECK(lv_obj_get_scroll_right(lv_msgbox_get_content(dialog))<=1);
+        CHECK(lv_msgbox_get_active_btn(dialog)==0);
+        lv_msgbox_close(dialog);
+    }
+    runs[1].motion_incomplete=true;
+    lv_obj_t *bad=lab_result_page(runs,0);
+    lv_obj_update_layout(bad);
+    CHECK(!strcmp(lv_btnmatrix_get_btn_text(lv_msgbox_get_btns(bad),1),"Retest next stream"));
+    lv_msgbox_close(bad);
+    runs[1]=(lab_result_t){0};
+    bad=lab_result_page(runs,0);
+    CHECK(!strcmp(lv_btnmatrix_get_btn_text(lv_msgbox_get_btns(bad),1),"Retest next stream"));
+    lv_msgbox_close(bad);
+    printf("PASS 120 new page exits, %u controls at %d\n",controls,w);
+    return 0;
+}

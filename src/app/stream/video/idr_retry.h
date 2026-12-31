@@ -26,6 +26,6 @@ static inline bool idr_retry_due(idr_retry_t *retry, bool new_loss, uint64_t now
     return true;
 }
 
-// Set before LiStartConnection. Read and drain only on the direct-submit receive thread.
+// Set before LiStartConnection. The decoder thread may drain the atomic counter.
 void ml_lab_limit(bool on);
 unsigned ml_lab_requests(void);

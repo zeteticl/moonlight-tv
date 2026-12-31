@@ -29,6 +29,8 @@ lv_obj_t *settings_win_create(lv_fragment_t *self, lv_obj_t *parent) {
     lv_img_set_src(icon, ui_logo_src());
 
     lv_obj_t *title = lv_win_add_title(win, locstr("Settings"));
+    controller->header_title=title;
+    lv_label_set_long_mode(title,LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(title, lv_theme_get_font_large(win), 0);
 
     lv_obj_t *close_btn = lv_win_add_btn(win, MAT_SYMBOL_CLOSE, lv_dpx(28));

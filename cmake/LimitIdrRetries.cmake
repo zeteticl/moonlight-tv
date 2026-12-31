@@ -17,7 +17,7 @@ function(moonlight_make_limited_source core_dir output)
     endfunction()
 
     ml_idr_replace_one("static bool waitingForNextSuccessfulFrame;"
-                "static bool waitingForNextSuccessfulFrame;\nstatic idr_retry_t lossRetry;\nstatic bool labLimit = true;\nstatic unsigned labRequests;\nvoid ml_lab_limit(bool on) { labLimit = on; labRequests = 0; }\nunsigned ml_lab_requests(void) { unsigned n = labRequests; labRequests = 0; return n; }")
+                "static bool waitingForNextSuccessfulFrame;\nstatic idr_retry_t lossRetry;\nstatic bool labLimit = true;\nstatic atomic_uint labRequests;\nvoid ml_lab_limit(bool on) { labLimit = on; labRequests = 0; }\nunsigned ml_lab_requests(void) { return atomic_exchange(&labRequests, 0); }")
     ml_idr_replace_one("void initializeVideoDepacketizer(int pktSize) {"
                 "void initializeVideoDepacketizer(int pktSize) {\n    memset(&lossRetry, 0, sizeof(lossRetry));")
     ml_idr_replace_one("if (waitingForIdrFrame || waitingForRefInvalFrame) {"
@@ -25,7 +25,7 @@ function(moonlight_make_limited_source core_dir output)
     ml_idr_replace_one("if (waitingForNextSuccessfulFrame) {"
                 "if (labLimit ? idr_retry_due(&lossRetry, waitingForNextSuccessfulFrame, PltGetMillis()) : waitingForNextSuccessfulFrame) {\n                    labRequests++;")
 
-    file(CONFIGURE OUTPUT "${output}" CONTENT "#include \"idr_retry.h\"\n@code@" @ONLY)
+    file(CONFIGURE OUTPUT "${output}" CONTENT "#include <stdatomic.h>\n#include \"idr_retry.h\"\n@code@" @ONLY)
 endfunction()
 
 function(moonlight_limit_idr_retries)

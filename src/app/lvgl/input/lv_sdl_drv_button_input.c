@@ -20,7 +20,7 @@ int lv_sdl_init_button(lv_indev_drv_t *indev_drv, app_ui_input_t *input) {
 static void sdl_input_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
     SDL_Event e;
     data->state = LV_INDEV_STATE_RELEASED;
-    if (SDL_PeepEvents(&e, 1, SDL_GETEVENT, USER_REMOTEBUTTONEVENT, USER_REMOTEBUTTONEVENT)) {
+    if (SDL_PeepEvents(&e, 1, SDL_GETEVENT, USER_REMOTEBUTTONEVENT, USER_REMOTEBUTTONEVENT) > 0) {
         switch (e.key.keysym.scancode) {
 #if TARGET_WEBOS
             case SDL_SCANCODE_WEBOS_RED:

@@ -17,6 +17,7 @@ typedef struct {
     lab_tile_t tiles[LAB_COUNT];
     lv_obj_t *description;
     lv_obj_t *footer;
+    lv_obj_t *timing;
 } lab_grid_t;
 
 static inline lv_obj_t *lab_text(lv_obj_t *parent, const char *s, int x, int y, int width, uint32_t color) {
@@ -41,7 +42,9 @@ static inline void lab_tile_event(lv_event_t *e) {
         *tile->setting = !*tile->setting;
         lab_value(tile);
     }
-    lv_label_set_text_static(tile->description, tile->hint);
+    if (lv_event_get_code(e)!=LV_EVENT_CLICKED ||
+        lv_label_get_text(tile->description)!=tile->hint)
+        lv_label_set_text_static(tile->description, tile->hint);
 }
 
 // LVGL deletes the description before the buttons. Removing a focused
@@ -51,6 +54,7 @@ static inline void lab_grid_teardown(lv_event_t *e) {
     if (lv_event_get_current_target(e) != lv_event_get_target(e)) return;
     lab_grid_t *g = lv_event_get_user_data(e);
     g->description = NULL;
+    g->timing = NULL;
     for (int i = 0; i < LAB_COUNT; i++) g->tiles[i].description = NULL;
 }
 
@@ -69,6 +73,8 @@ static inline void lab_grid_create(lab_grid_t *g, lv_obj_t *view, const char *co
     for (int col = 0; col < 2; ++col)
         lab_text(view, copy[2 + col], 4 + col * 47, 26, 45, 0x69ded3);
     g->footer = lab_text(view, copy[6], 4, 81, 92, 0xb4cfd8);
+    g->timing = lab_text(view, "", 4, 93, 92, 0x86efcf);
+    lv_label_set_long_mode(g->timing,LV_LABEL_LONG_DOT);
 }
 
 static inline void lab_grid_add(lab_grid_t *g, lv_obj_t *view, int i, bool *setting,

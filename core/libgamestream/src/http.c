@@ -87,6 +87,10 @@ HTTP *http_create(const char *keydir) {
 }
 
 int http_request(HTTP *http, char *url, HTTP_DATA *data) {
+    return http_request_limited(http, url, data, 0);
+}
+
+int http_request_limited(HTTP *http, char *url, HTTP_DATA *data, long limit_ms) {
     assert(http != NULL);
     assert(data != NULL);
     if (data->size > 0) {
@@ -104,12 +108,14 @@ int http_request(HTTP *http, char *url, HTTP_DATA *data) {
     commons_log_debug("GameStream", "Request %p %s", data, url);
 
     int ret = GS_FAILED;
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, limit_ms);
     CURLcode res = curl_easy_perform(curl);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 0L);
 
     if (res == CURLE_HTTP_RETURNED_ERROR) {
-        int http_status = 0;
+        long http_status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
-        commons_log_warn("GameStream", "Request %p error HTTP %d", data, http_status);
+        commons_log_warn("GameStream", "Request %p error HTTP %ld", data, http_status);
         goto finish;
     } else if (res != CURLE_OK) {
         const char *errmsg = curl_easy_strerror(res);
@@ -118,12 +124,12 @@ int http_request(HTTP *http, char *url, HTTP_DATA *data) {
         goto finish;
     }
     assert (data->memory != NULL);
-    int http_code = 0;
+    long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_HTTP_CODE, &http_code);
-    commons_log_debug("GameStream", "Request %p response %d", data, http_code);
+    commons_log_debug("GameStream", "Request %p response %ld", data, http_code);
     commons_log_hexdump(COMMONS_LOG_LEVEL_VERBOSE, "GameStream", data->memory, data->size);
 
-    ret = GS_OK;
+    ret = limit_ms && http_code != 200 ? GS_FAILED : GS_OK;
     finish:
     pthread_mutex_unlock(&http->mutex);
     return ret;

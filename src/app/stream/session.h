@@ -38,6 +38,9 @@ typedef struct VIDEO_STATS {
     float receivedFps;
     float videoMbps;
     bool showVideoMbps;
+    char lab_text[480];
+    uint8_t graph[60];
+    int graph_len;
     float decodedFps;
     float avgDecoderLatency;
     uint32_t rtt, rttVariance;
@@ -85,8 +88,10 @@ void session_interrupt(session_t *session, bool quitapp, streaming_interrupt_rea
 bool session_start_input(session_t *session);
 
 void session_stop_input(session_t *session);
+void session_stop_sweep(session_t *session, bool cancel);
 void session_cancel_screen_touch(session_t *session);
 
+void session_update_connection_notice(session_t *session);
 bool session_has_input(session_t *session);
 
 void session_toggle_vmouse(session_t *session);

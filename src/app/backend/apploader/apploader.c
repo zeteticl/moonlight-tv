@@ -1,12 +1,14 @@
 #include "apploader.h"
 
 #include "app.h"
+#include "backend/pcmanager/priv.h"
 #include "errors.h"
 #include "util/bus.h"
 #include "lazy.h"
 #include "refcounter.h"
 
 #include <errno.h>
+#include <string.h>
 
 #define LINKEDLIST_IMPL
 
@@ -22,7 +24,7 @@
 
 struct apploader_task_ctx_t {
     int code;
-    const char *error;
+    char *error;
     apploader_list_t *result;
     apploader_t *loader;
     const executor_task_t *task;
@@ -54,7 +56,11 @@ static int applist_name_comparator(apploader_item_t *p1, apploader_item_t *p2);
 
 static void task_callback(apploader_task_ctx_t *task);
 
-static apploader_list_t *apps_create(const struct pclist_t *node, PAPP_LIST ll);
+static void task_canceled(apploader_task_ctx_t *task);
+
+static apploader_list_t *apps_create(PAPP_LIST ll);
+
+static void apps_apply_prefs(apploader_list_t *apps, const uuidstr_t *uuid);
 
 apploader_t *apploader_create(app_t *app, const uuidstr_t *uuid, const apploader_cb_t *cb, void *userdata) {
     apploader_t *loader = calloc(1, sizeof(apploader_t));
@@ -132,14 +138,23 @@ static apploader_task_ctx_t *task_create(apploader_t *loader) {
 static int task_run(apploader_task_ctx_t *task) {
     int ret = GS_OK;
     const char *error = NULL;
+    PSERVER_DATA server = NULL;
+    pcmanager_lock(pcmanager);
     const pclist_t *node = pcmanager_node(pcmanager, &task->loader->uuid);
-    if (node == NULL) {
+    if (node != NULL && node->server != NULL) {
+        /* A refresh of the host on another thread frees node->server */
+        server = serverdata_clone(node->server);
+    }
+    pcmanager_unlock(pcmanager);
+    if (server == NULL) {
         ret = GS_ERROR;
         goto finish;
     }
     PAPP_LIST ll = NULL;
     GS_CLIENT client = lazy_obtain(&task->loader->client);
-    if ((ret = gs_applist(client, node->server, &ll)) != GS_OK) {
+    ret = gs_applist(client, server, &ll);
+    serverdata_free(server);
+    if (ret != GS_OK) {
         gs_get_error(&error);
         goto finish;
     }
@@ -147,12 +162,12 @@ static int task_run(apploader_task_ctx_t *task) {
         ret = GS_ERROR;
         goto finish;
     }
-    apploader_list_t *result = apps_create(node, ll);
+    apploader_list_t *result = apps_create(ll);
     applist_free(ll, (applist_nodefree_fn) free);
     task->result = result;
     finish:
     task->code = ret;
-    task->error = error;
+    task->error = error ? strdup(error) : NULL;
     return ret;
 }
 
@@ -161,11 +176,18 @@ static void task_finalize(apploader_task_ctx_t *task, int result) {
     if (result == ECANCELED) {
         if (task->result != NULL) {
             apploader_list_free(task->result);
+            task->result = NULL;
+        }
+        /* The state belongs to the main thread. Without this it stays at loading, and the list never loads again */
+        if (app_bus_post(task->loader->app, (bus_actionfunc) task_canceled, task)) {
+            return;
         }
     } else if (app_bus_post(task->loader->app, (bus_actionfunc) task_callback, task)) {
         return;
     }
+    if (task->result) apploader_list_free(task->result);
     apploader_unref(task->loader);
+    free(task->error);
     free(task);
 }
 
@@ -174,8 +196,11 @@ static void task_callback(apploader_task_ctx_t *task) {
     commons_log_debug("AppLoader", "[loader %p] task callback", loader);
     if (task->code == GS_OK) {
         loader->state = APPLOADER_STATE_IDLE;
+        apps_apply_prefs(task->result, &loader->uuid);
         if (loader->callback.data != NULL) {
             loader->callback.data(task->result, loader->userdata);
+        } else {
+            apploader_list_free(task->result);
         }
     } else {
         loader->state = APPLOADER_STATE_ERROR;
@@ -184,10 +209,18 @@ static void task_callback(apploader_task_ctx_t *task) {
         }
     }
     apploader_unref(loader);
+    free(task->error);
     free(task);
 }
 
-static apploader_list_t *apps_create(const struct pclist_t *node, PAPP_LIST ll) {
+static void task_canceled(apploader_task_ctx_t *task) {
+    task->loader->state = APPLOADER_STATE_IDLE;
+    free(task->error);
+    apploader_unref(task->loader);
+    free(task);
+}
+
+static apploader_list_t *apps_create(PAPP_LIST ll) {
     int count = applist_len(ll);
     apploader_list_t *result = malloc(sizeof(apploader_list_t) + count * sizeof(apploader_item_t));
     result->count = count;
@@ -197,13 +230,40 @@ static apploader_list_t *apps_create(const struct pclist_t *node, PAPP_LIST ll) 
         apploader_item_t *item = &result->items[index];
         memcpy(&item->base, cur, sizeof(APP_LIST));
         item->base.next = NULL;
-        item->fav = pcmanager_node_is_app_favorite(node, cur->id);
-        item->hidden = pcmanager_node_is_app_hidden(node, cur->id);
+        item->fav = false;
+        item->hidden = false;
         index++;
     }
-    qsort(result->items, result->count, sizeof(apploader_item_t),
-              (int (*)(const void *, const void *)) applist_name_comparator);
     return result;
+}
+
+/** Only call this on the main thread, where favorites and hidden apps are changed */
+static void apps_apply_prefs(apploader_list_t *apps, const uuidstr_t *uuid) {
+    /* The host may have been removed during the request */
+    const pclist_t *node = pcmanager_node(pcmanager, uuid);
+    for (int i = 0; node != NULL && i < apps->count; i++) {
+        apploader_item_t *item = &apps->items[i];
+        item->fav = pcmanager_node_is_app_favorite(node, item->base.id);
+        item->hidden = pcmanager_node_is_app_hidden(node, item->base.id);
+    }
+    qsort(apps->items, apps->count, sizeof(apploader_item_t),
+          (int (*)(const void *, const void *)) applist_name_comparator);
+    if (app_configuration->lab.recents) {
+        uint32_t host = lab_host_key(uuid->data);
+        int at = 0;
+        for (int k = 0; k < LAB_SLOTS && at < apps->count; ++k) {
+            const lab_slot_t *s = &app_configuration->slots[k];
+            if (s->host != host || !s->game) continue;
+            for (int i=at; i<apps->count; i++) {
+                if (apps->items[i].base.id != s->game) continue;
+                apploader_item_t item = apps->items[i];
+                memmove(apps->items+at+1,apps->items+at,(i-at)*sizeof(item));
+                apps->items[at++] = item;
+                break;
+            }
+            if (at == 3) break;
+        }
+    }
 }
 
 void apploader_list_free(apploader_list_t *list) {

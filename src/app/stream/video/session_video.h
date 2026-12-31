@@ -1,6 +1,11 @@
 #pragma once
 
 #include <stdbool.h>
+#include "lab_policy.h"
+void lab_test_start(void);
+void lab_test_report(int mode, char *buf, size_t n);
+int lab_test_completed(lab_result_t runs[LAB_MODE_COUNT]);
+void lab_last_run(int mode, char *buf, size_t size);
 
 #include <Limelight.h>
 

@@ -32,6 +32,51 @@ static unsigned char *buffer = NULL;
 static size_t buffer_size = 0;
 static video_sequence_t sequence;
 static lab_window_t metrics;
+static lab_policy_t policy;
+static lab_result_t result, previous[LAB_MODE_COUNT];
+static SDL_SpinLock previous_lock;
+static lab_result_t comparisons[LAB_MODE_COUNT];
+static int warmup;
+static bool report_pending;
+
+void lab_test_start(void) {
+    SDL_AtomicLock(&previous_lock);
+    memset(comparisons,0,sizeof(comparisons));
+    report_pending=false;
+    SDL_AtomicUnlock(&previous_lock);
+}
+
+void lab_test_report(int mode, char *buf, size_t n) {
+    if (!n || mode<0 || mode>=LAB_MODE_COUNT) return;
+    SDL_AtomicLock(&previous_lock);
+    lab_result_t run=comparisons[mode];
+    SDL_AtomicUnlock(&previous_lock);
+    lab_test_line(buf,n,mode,&run);
+}
+
+int lab_test_completed(lab_result_t runs[LAB_MODE_COUNT]) {
+    SDL_AtomicLock(&previous_lock);
+    bool ready=report_pending;
+    report_pending=false;
+    memcpy(runs,comparisons,sizeof(comparisons));
+    SDL_AtomicUnlock(&previous_lock);
+    if (!ready) return -1;
+    int best=lab_best(runs);
+    // A completed comparison with missing samples still needs an explanation.
+    // The result page suppresses Apply and offers a fresh test.
+    return best>=0 ? best : 0;
+}
+
+static uint8_t timeline[60];
+static int timeline_count, base_rss;
+
+void lab_last_run(int mode, char *buf, size_t size) {
+    if (mode < 0 || mode >= LAB_MODE_COUNT || !size) return;
+    SDL_AtomicLock(&previous_lock);
+    lab_result_t snapshot = previous[mode];
+    SDL_AtomicUnlock(&previous_lock);
+    lab_summary(buf, size, mode, &snapshot);
+}
 static lab_log_t lab_log;
 // Set when SS4S_PlayerVideoFeed returns NOT_READY (decoder is in an
 // exclusive op like HDR toggle or resolution change). Consumed on the
@@ -120,6 +165,15 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
     vdec_stream_format = videoFormat;
     vdec_stream_info.format = video_format_name(videoFormat);
     sequence = (video_sequence_t) {0};
+    policy = (lab_policy_t){.last_flush = SDL_GetTicks()};
+    result = (lab_result_t){.width=width, .height=height, .fps=redrawRate};
+    result.target_kbps=session->config.stream.bitrate;
+    result.audio_mode=session->lab.audio_queue;
+    result.sweep=session->lab.sweep_left || session->lab.sweep_right;
+    snprintf(result.codec,sizeof(result.codec),"%s",vdec_stream_info.format);
+    timeline_count = 0;
+    warmup = session->lab.auto_test ? 3 : 0;
+    base_rss = -1;
     need_idr_on_resume = false;
     SS4S_VideoInfo info = {
             .width = width,
@@ -188,6 +242,11 @@ int vdec_delegate_setup(int videoFormat, int width, int height, int redrawRate, 
 void vdec_delegate_cleanup() {
     assert(player != NULL);
     vdec_buffer_free();
+    if (session->lab.compare && !session->lab.auto_test && result.seconds) {
+        SDL_AtomicLock(&previous_lock);
+        previous[session->lab.engine] = result;
+        SDL_AtomicUnlock(&previous_lock);
+    }
     lab_log_close(&lab_log);
     SS4S_PlayerVideoClose(player);
     session = NULL;
@@ -201,6 +260,17 @@ void vdec_buffer_free() {
 
 int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     assert(buffer != NULL);
+    // Both timestamps use the common-c monotonic clock. Include scheduling
+    // delay but exclude the copy, log write and decoder call for this unit.
+    uint64_t began = LiGetMicroseconds();
+    int pending = session->lab.queued_video ? LiGetPendingVideoFrames() : 0;
+    uint64_t age = began > decodeUnit->enqueueTimeUs ? began - decodeUnit->enqueueTimeUs : 0;
+    int pause = lab_schedule(&policy, session->lab.engine, session->config.stream.fps, pending,
+                             began, age, SDL_GetTicks(), decodeUnit->frameType == FRAME_TYPE_IDR);
+    if (pause < 0) return DR_NEED_IDR;
+    if (pause > 0) SDL_Delay((unsigned)pause);
+    policy.last_submit = pause ? LiGetMicroseconds() : began;
+    if (decodeUnit->fullLength <= 0) return DR_NEED_IDR;
     if ((size_t) decodeUnit->fullLength > buffer_size) {
         if ((size_t) decodeUnit->fullLength > DECODER_BUFFER_MAX_SIZE) {
             commons_log_error("Session", "Decode unit %d bytes exceeds %zu byte cap, dropping",
@@ -243,6 +313,12 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     }
 
     // Ignore repeated samples for network FPS, but still submit every unit to SS4S.
+    metrics.queued = session->lab.queued_video;
+    if (began > decodeUnit->enqueueTimeUs) {
+        uint64_t wait = began - decodeUnit->enqueueTimeUs;
+        if (wait > metrics.max_queue_us) metrics.max_queue_us = wait > UINT32_MAX ? UINT32_MAX : (uint32_t)wait;
+    }
+    lab_interval(&policy, decodeUnit->receiveTimeUs, pending);
     metrics.arrivals++;
     if (advance || !session->lab.unique_frames) {
         vdec_temp_stats.receivedFrames++;
@@ -254,18 +330,22 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     uint64_t copy_start = lab_log.bench ? LiGetMicroseconds() : 0;
     size_t length = 0;
     for (PLENTRY entry = decodeUnit->bufferList; entry != NULL; entry = entry->next) {
+        if (entry->length <= 0 || !entry->data || (size_t)entry->length > (size_t)decodeUnit->fullLength - length) {
+            return DR_NEED_IDR;
+        }
         memcpy(buffer + length, entry->data, entry->length);
         length += entry->length;
     }
+    if (length != (size_t)decodeUnit->fullLength) return DR_NEED_IDR;
     if (lab_log.bench) metrics.copy_us += LiGetMicroseconds() - copy_start;
     metrics.bytes += length;
     SS4S_VideoFeedFlags flags = SS4S_VIDEO_FEED_DATA_FRAME_START | SS4S_VIDEO_FEED_DATA_FRAME_END;
     if (decodeUnit->frameType == FRAME_TYPE_IDR) {
         flags |= SS4S_VIDEO_FEED_DATA_KEYFRAME;
     }
-    uint64_t feed_start = lab_log.bench ? LiGetMicroseconds() : 0;
+    uint64_t feed_start = LiGetMicroseconds();
     SS4S_VideoFeedResult result = SS4S_PlayerVideoFeed(player, buffer, length, flags);
-    if (lab_log.bench) metrics.feed_us += LiGetMicroseconds() - feed_start;
+    metrics.feed_us += LiGetMicroseconds() - feed_start;
     if (result == SS4S_VIDEO_FEED_OK) {
         if (vdec_stream_info.width == 0 || vdec_stream_info.height == 0) {
             stream_info_parse_size(decodeUnit, &vdec_stream_info);
@@ -275,6 +355,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
         // whenever moonlight-common-c is bumped: a different clock underflows it silently.
         vdec_temp_stats.totalSubmitTimeUs += (uint32_t) (LiGetMicroseconds() - decodeUnit->enqueueTimeUs);
         vdec_temp_stats.submittedFrames++;
+        SDL_AtomicSet(&session->last_video, (int)SDL_GetTicks());
         if (need_idr_on_resume) {
             // A successfully submitted IDR already restores the reference chain.
             need_idr_on_resume = false;
@@ -318,6 +399,51 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     // sample queried below was taken after ss4s cleared its counter, or carries a stale epoch.
     int epoch = vdec_stats_epoch();
     bool visible = SDL_AtomicGet(&vdec_stats_enabled) != 0;
+    lab_options_t *l = &session->lab;
+    metrics.mode = l->engine;
+    metrics.p95 = lab_percentile(&policy, 95);
+    metrics.p99 = lab_percentile(&policy, 99);
+    metrics.depth = policy.peak;
+    metrics.resets = policy.resets;
+    policy.peak = policy.intervals = 0;
+    memset(policy.histogram, 0, sizeof(policy.histogram));
+    metrics.target = SDL_AtomicGet(&session->target_rate);
+    metrics.advised = SDL_AtomicGet(&session->desired_rate);
+    if (l->adaptive_rate) {
+        metrics.advised = lab_next_rate(&policy, metrics.advised, l->floor_mbps * 1000,
+                session->config.stream.bitrate, l->priority, l->recovery,
+                stats.networkDroppedFrames, stats.totalFrames, stats.rtt, stats.rttVariance);
+        SDL_AtomicSet(&session->desired_rate, metrics.advised);
+    }
+    if (warmup > 0) {
+        if (--warmup == 0) SDL_AtomicSet(&session->sample_start,(int)now);
+    }
+    else if (!l->auto_test || !SDL_AtomicGet(&session->round_done)) {
+        lab_record(&result, delta, stats.receivedFrames, stats.networkDroppedFrames, metrics.bytes,
+                   metrics.p95, stats.rtt);
+        result.submitted += stats.submittedFrames;
+        result.submit_us += stats.totalSubmitTimeUs;
+        if (l->auto_test && lab_finished(&result, l->test_seconds) && result.submitted) {
+            SDL_AtomicLock(&previous_lock);
+            result.motion_incomplete=result.sweep && (!SDL_AtomicGet(&session->sweep_sent) ||
+                                                      SDL_AtomicGet(&session->sweep_cancelled));
+            comparisons[l->engine]=result;
+            report_pending=l->engine==LAB_MODE_COUNT-1;
+            SDL_AtomicUnlock(&previous_lock);
+            SDL_AtomicSet(&session->round_done,1);
+        }
+    }
+    if (l->graph) {
+        if (timeline_count == 60) {
+            memmove(timeline, timeline + 1, 59);
+            timeline_count--;
+        }
+        int fps = session->config.stream.fps;
+        int value = fps > 0 ? (int)(stats.receivedFps * 100 / fps) : 0;
+        timeline[timeline_count++] = value > 100 ? 100 : value;
+        stats.graph_len = timeline_count;
+        memcpy(stats.graph, timeline, timeline_count);
+    }
     if (!visible && !lab_log.file) {
         return;
     }
@@ -337,6 +463,46 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
     if (visible) {
         stats.showVideoMbps = session->lab.bitrate;
         stats.videoMbps = (float)lab_mbps(metrics.bytes, delta);
+        if (l->dashboard) {
+            char extra[150] = "", rate[100] = "";
+            if (l->system) {
+                int rss = SDL_AtomicGet(&session->rss_kib);
+                int cpu = SDL_AtomicGet(&session->cpu_pct);
+                int temp = SDL_AtomicGet(&session->thermal), mhz = SDL_AtomicGet(&session->mhz);
+                if (base_rss < 0 && rss >= 0) base_rss = rss;
+                char t[20]="n/a", c[20]="n/a", m[20]="n/a", r[45]="n/a";
+                if (cpu >= 0) snprintf(c,sizeof(c),"%d%%",cpu);
+                if (rss >= 0) snprintf(r,sizeof(r),"%d MB (%+d)",rss/1024,(rss-base_rss)/1024);
+                if (temp >= 0) snprintf(t,sizeof(t),"%d C",temp);
+                if (mhz >= 0) snprintf(m,sizeof(m),"%d MHz",mhz);
+                snprintf(extra,sizeof(extra),"\nCPU %s   RSS %s\nZone 0 %s   CPU0 %s", c,r,t,m);
+            }
+            if (l->auto_test) {
+                snprintf(rate,sizeof(rate),"\nTest %d/%d   %s   %u/%d s", l->engine+1,LAB_MODE_COUNT,
+                         warmup ? "Warm-up" : "Measuring",(unsigned)(result.elapsed/1000),l->test_seconds);
+            } else if (l->adaptive_rate) {
+                int state = SDL_AtomicGet(&session->abr_state);
+                snprintf(rate,sizeof(rate),"\n%s %.1f Mbps", state == 2 ? "Requested" :
+                     state == 1 ? "Host ready / target" : "Suggested", metrics.advised/1000.);
+            }
+            double feed = metrics.arrivals ? metrics.feed_us / (1000. * metrics.arrivals) : 0;
+            const char *tip = "";
+            if (l->auto_test && (l->sweep_left || l->sweep_right)) {
+                tip = SDL_AtomicGet(&session->sweep_cancelled) ? "\nAuto input stopped" :
+                      SDL_AtomicGet(&session->sweep_sent) ? "\nAuto input active" : "\nWaiting for auto input";
+            } else if (l->hints) {
+                if (metrics.pauses) tip = "\nDecoder busy. Try H.264.";
+                else if (metrics.depth >= 3 || feed > 12) tip = "\nQueue delay. Try Low delay.";
+                else if (stats.networkDroppedFrames || stats.rttVariance > 12)
+                    tip = "\nFrame gaps or jitter. Check Wi-Fi.";
+                else if (stats.hostLatency.total && host_latency_ms(&stats.hostLatency) > 15)
+                    tip = "\nSlow host. Check PC load.";
+            }
+            snprintf(stats.lab_text, sizeof(stats.lab_text),
+                "%s   Target %.1f Mbps\nArrival P95 / P99   %d / %d ms\nQueue peak %d   Wait max %.1f ms\nFeed %.1f ms   Min %.1f FPS%s%s%s",
+                lab_engine_name(l->engine), metrics.target / 1000., metrics.p95, metrics.p99,
+                metrics.depth, metrics.max_queue_us / 1000., feed, result.low, rate, extra, tip);
+        }
         vdec_stats_post(&stats, &info, epoch);
     }
 }

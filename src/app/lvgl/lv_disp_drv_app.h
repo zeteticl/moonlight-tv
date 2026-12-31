@@ -14,3 +14,6 @@ void lv_app_display_resize(lv_disp_t *disp, int width, int height);
 
 void lv_app_redraw_now(lv_disp_drv_t *disp_drv);
 
+
+void lv_app_batch_begin(bool enable, bool measure);
+void lv_app_batch_end(void);

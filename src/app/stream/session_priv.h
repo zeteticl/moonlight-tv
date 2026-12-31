@@ -24,6 +24,14 @@ struct session_t {
     SERVER_DATA *server;
     int app_id;
     char *app_name;
+    SDL_atomic_t round_done, sample_start, sweep_cancelled, sweep_sent;
+    bool sweep_active;
+    uint32_t sweep_last;
+    short sweep_mask;
+    SDL_atomic_t last_video, target_rate, desired_rate, abr_state;
+    SDL_atomic_t cpu_pct, rss_kib, thermal, mhz;
+    bool recover_pending;
+    int attempts;
     bool interrupted;
     bool quitapp;
 #if FEATURE_EMBEDDED_SHELL
@@ -34,6 +42,7 @@ struct session_t {
     SS4S_VideoCapabilities video_cap;
     SDL_cond *cond;
     SDL_mutex *mutex;
+    SDL_atomic_t notice_pending; // 0 = none, 1 = clear, 2 = poor connection
     SDL_Thread *thread;
     /** Guarded by `mutex`: the worker sets and clears it around the player's lifetime */
     SS4S_Player *player;

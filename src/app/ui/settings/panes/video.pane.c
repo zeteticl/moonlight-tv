@@ -90,6 +90,8 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_t *conflict_hint = pref_desc_label(view, NULL, false);
     controller->conflict_hint = conflict_hint;
 
+    pref_checkbox(view, locstr("Show performance stats at stream start"), &app_configuration->lab.pin_stats, false);
+    pref_desc_label(view, locstr("Use the pin in the stream menu to hide stats for that session."), false);
     pref_header(view, locstr("Video Settings"));
 
     lv_obj_t *hevc_checkbox = pref_checkbox(view, locstr("Use H265 when possible"), &app_configuration->hevc, false);

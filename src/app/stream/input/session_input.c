@@ -72,6 +72,10 @@ void session_input_interrupt(stream_input_t *input) {
 
 void session_input_started(stream_input_t *input) {
     input->started = true;
+    const lab_options_t *options=&input->session->lab;
+    if (!input->view_only && (options->touch==3 || options->sweep_left || options->sweep_right) &&
+        !(app_input_gamepads_mask(input->input)&1))
+        LiSendControllerArrivalEvent(0,app_input_gamepads_mask(input->input)|1,LI_CTYPE_XBOX,0xffff,LI_CCAP_ANALOG_TRIGGERS);
     if (!input->view_only) {
         stream_input_touchpad_mouse_init(input);
     }
@@ -93,7 +97,7 @@ void session_input_stopped(stream_input_t *input) {
 void session_input_screen_keyboard_opened(stream_input_t *input) {
 #if FEATURE_INPUT_EVMOUSE
     const session_config_t *config = &input->session->config;
-    if (config->hardware_mouse) {
+    if (!config->view_only && config->hardware_mouse) {
         session_evmouse_disable(&input->evmouse);
     }
 #endif
@@ -102,7 +106,7 @@ void session_input_screen_keyboard_opened(stream_input_t *input) {
 void session_input_screen_keyboard_closed(stream_input_t *input) {
 #if FEATURE_INPUT_EVMOUSE
     const session_config_t *config = &input->session->config;
-    if (config->hardware_mouse) {
+    if (!config->view_only && config->hardware_mouse) {
         session_evmouse_enable(&input->evmouse);
     }
 #endif

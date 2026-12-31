@@ -2,6 +2,7 @@
 #include "app_session.h"
 #include "streaming.controller.h"
 #include "stream/video/session_video.h"
+#include "stream/session_priv.h"
 #include "ui/root.h"
 #include "ui/common/progress_dialog.h"
 #include "lvgl/lv_ext_utils.h"
@@ -88,13 +89,25 @@ static void stats_reopened(void) {
 
 bool streaming_refresh_stats() {
     streaming_controller_t *controller = current_controller;
-    if (!controller) { return false; }
+    if (!controller || !controller->base.obj) { return false; }
     if (!streaming_stats_shown()) {
         return false;
     }
     app_t *app = controller->global;
     const struct VIDEO_STATS *dst = &displayed.stats;
     const struct VIDEO_INFO *info = &displayed.info;
+    lv_label_set_text(controller->extra,dst->lab_text);
+    if (dst->graph_len>1 && dst->graph_len<=60) {
+        int width=lv_obj_get_width(controller->stats) - LV_DPX(30);
+        if (width<1) width=LV_DPX(320);
+        for (int i=0;i<dst->graph_len;i++) {
+            controller->points[i].x=LV_DPX(15)+(60-dst->graph_len+i)*width/59;
+            controller->points[i].y=LV_DPX(3)+(100-dst->graph[i])*LV_DPX(30)/100;
+        }
+        lv_line_set_points(controller->graph,controller->points,dst->graph_len);
+        lv_obj_clear_flag(controller->graph,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_invalidate(controller->graph);
+    } else lv_obj_add_flag(controller->graph,LV_OBJ_FLAG_HIDDEN);
     const char *module_id = SS4S_ModuleInfoGetId(app->ss4s.selection.video_module);
     if (!displayed.valid || info->format == NULL) {
         // Nothing received for this stream yet
@@ -105,8 +118,8 @@ bool streaming_refresh_stats() {
     } else {
         lv_label_set_text_fmt(controller->stats_items.decoder, "%s (%s)", info->format, module_id);
     }
-    lv_label_set_text_fmt(controller->stats_items.audio, "%s, %s (%s)", audio_stream_info.format,
-                          audio_stream_info.channels, SS4S_ModuleInfoGetId(app->ss4s.selection.audio_module));
+    lv_label_set_text_fmt(controller->stats_items.audio, "%s, %s (%s)", audio_stream_info.format ? audio_stream_info.format : "-",
+                          audio_stream_info.channels ? audio_stream_info.channels : "-", SS4S_ModuleInfoGetId(app->ss4s.selection.audio_module));
     lv_label_set_text_fmt(controller->stats_items.rtt, "%d ms (var. %d ms)", dst->rtt, dst->rttVariance);
     if (dst->showVideoMbps) {
         lv_label_set_text_fmt(controller->stats_items.net_fps, "%.1f FPS / %.1f Mbps", dst->receivedFps, dst->videoMbps);
@@ -141,9 +154,9 @@ bool streaming_refresh_stats() {
 
 void streaming_notice_show(const char *message) {
     streaming_controller_t *controller = current_controller;
-    if (!controller) { return; }
-    lv_label_set_text(controller->notice_label, message);
+    if (!controller || !controller->notice) { return; }
     if (message && message[0]) {
+        lv_label_set_text(controller->notice_label, message);
         lv_obj_clear_flag(controller->notice, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(controller->notice, LV_OBJ_FLAG_HIDDEN);
@@ -174,6 +187,46 @@ static void controller_dtor(lv_fragment_t *self) {
     }
 }
 
+static void render_pad(streaming_controller_t *c) {
+    if (c->pad) {
+        lv_obj_del(c->pad);
+        c->pad=NULL;
+    }
+    session_t *s=c->global->session;
+    if (!s || s->config.view_only || s->lab.touch!=3 || (app_input_gamepads_mask(&c->global->input)&1)) return;
+    int w=c->global->ui.width, h=c->global->ui.height;
+    static const char *const names[]={"Up","R","Dn","L","Y","B","A","X","Menu"};
+    c->pad=lv_obj_create(c->detached_root);
+    lv_obj_remove_style_all(c->pad);
+    lv_obj_set_size(c->pad,LV_PCT(100),LV_PCT(100));
+    lv_obj_clear_flag(c->pad,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+    for (int i=0;i<9;i++) {
+        lab_pad_t p=lab_pad(i,w,h,s->lab.pad_scale,s->lab.pad_top);
+        lv_obj_t *key=lv_obj_create(c->pad);
+        lv_obj_remove_style_all(key);
+        lv_obj_clear_flag(key,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_pos(key,p.x+2,p.y+2);
+        lv_obj_set_size(key,p.size-4,p.size-4);
+        lv_obj_set_style_radius(key,LV_RADIUS_CIRCLE,0);
+        lv_obj_set_style_bg_opa(key,76+64*s->lab.pad_alpha,0);
+        lv_obj_set_style_bg_color(key,lv_color_hex(0x174351),0);
+        lv_obj_t *label=lv_label_create(key);
+        lv_obj_set_style_text_font(label,lv_theme_get_font_small(key),0);
+        lv_obj_set_style_text_color(label,lv_color_white(),0);
+        lv_label_set_text_static(label,names[i]);
+        lv_obj_center(label);
+    }
+    if (overlay_showing) lv_obj_add_flag(c->pad,LV_OBJ_FLAG_HIDDEN);
+}
+
+static void cycle_engine(lv_event_t *event) {
+    lab_options_t *l=&app_configuration->lab;
+    l->engine=(l->engine+1)%LAB_MODE_COUNT;
+    l->profile=0;
+    lv_label_set_text_fmt(lv_obj_get_child(lv_event_get_target(event),0),"Next mode: %s",lab_engine_name(l->engine));
+    lv_event_stop_bubbling(event);
+}
+
 static bool on_event(lv_fragment_t *self, int code, void *userdata) {
     LV_UNUSED(userdata);
     streaming_controller_t *controller = (streaming_controller_t *) self;
@@ -190,16 +243,40 @@ static bool on_event(lv_fragment_t *self, int code, void *userdata) {
             return true;
         }
         case USER_STREAM_OPEN: {
+            session_t *s=controller->global->session;
+            if (s) {
+                app_settings_t *cfg=&controller->global->settings;
+                uint32_t key=lab_host_key(s->server->uuid);
+                int game=s->app_id;
+                bool preset=s->lab.profile>0 && s->lab.profile<4;
+                if (s->lab.remember==1 && preset)
+                    lab_remember(cfg->slots,key,0,s->lab.profile);
+                if (s->lab.recents || (s->lab.remember==2 && preset))
+                    lab_remember(cfg->slots,key,game,s->lab.remember==2 && preset ?
+                                 s->lab.profile : lab_lookup(cfg->slots,key,game));
+                render_pad(controller);
+            }
+            lv_obj_clear_flag(controller->stats,LV_OBJ_FLAG_HIDDEN);
             if (controller->progress) {
                 lv_msgbox_close(controller->progress);
                 controller->progress = NULL;
             }
             lv_obj_add_flag(controller->overlay, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(controller->hint, LV_OBJ_FLAG_HIDDEN);
+            if (s && s->lab.pin_stats && !overlay_pinned) {
+                lv_obj_add_state(controller->stats_pin, LV_STATE_CHECKED);
+                lv_event_send(controller->stats_pin, LV_EVENT_VALUE_CHANGED, NULL);
+                lv_obj_clear_flag(controller->stats, LV_OBJ_FLAG_HIDDEN);
+            }
             break;
         }
         case USER_STREAM_CLOSE: {
-            controller->progress = progress_dialog_create(locstr("Disconnecting..."));
+            overlay_showing=false;
+            if (controller->pad) lv_obj_add_flag(controller->pad,LV_OBJ_FLAG_HIDDEN);
+            // The overlay closes the keyboard, but the stream can also end without it
+            app_stop_text_input(&controller->global->ui.input);
+            controller->progress = progress_dialog_create(controller->global->session &&
+                   controller->global->session->lab.auto_test ? "Auto Test - changing connection..." : locstr("Disconnecting..."));
             lv_obj_add_flag(controller->overlay, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(controller->stats, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(controller->hint, LV_OBJ_FLAG_HIDDEN);
@@ -220,6 +297,10 @@ static bool on_event(lv_fragment_t *self, int code, void *userdata) {
         case USER_SIZE_CHANGED: {
             update_buttons_layout(controller);
             streaming_overlay_resized(controller);
+            if (controller->global->session) {
+                streaming_display_size(controller->global->session,controller->global->ui.width,controller->global->ui.height);
+                if (controller->pad) render_pad(controller);
+            }
             return false;
         }
         default: {
@@ -232,6 +313,11 @@ static bool on_event(lv_fragment_t *self, int code, void *userdata) {
 static void on_view_created(lv_fragment_t *self, lv_obj_t *view) {
     streaming_controller_t *controller = (streaming_controller_t *) self;
     app_input_set_group(&controller->global->ui.input, controller->group);
+    if (controller->quick) {
+        if (controller->global->session && controller->global->session->lab.auto_test)
+            lv_obj_add_flag(controller->quick,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_event_cb(controller->quick,cycle_engine,LV_EVENT_CLICKED,NULL);
+    }
     lv_obj_add_event_cb(controller->quit_btn, exit_streaming, LV_EVENT_CLICKED, self);
     lv_obj_add_event_cb(controller->suspend_btn, suspend_streaming, LV_EVENT_CLICKED, self);
     lv_obj_add_event_cb(controller->kbd_btn, open_keyboard, LV_EVENT_CLICKED, self);
@@ -274,6 +360,8 @@ static void on_delete_obj(lv_fragment_t *self, lv_obj_t *view) {
     streaming_controller_t *controller = (streaming_controller_t *) self;
     if (controller->notice) {
         lv_obj_del(controller->notice);
+        controller->notice = NULL;
+        controller->notice_label = NULL;
     }
     if (controller->stats->parent != controller->overlay) {
         lv_obj_del(controller->stats);
@@ -317,13 +405,24 @@ static void toggle_vmouse(lv_event_t *event) {
     session_toggle_vmouse(app->session);
 }
 
+void streaming_touch_action(bool keyboard) {
+    streaming_controller_t *c = current_controller;
+    if (!c || !c->base.obj || !c->global->session || overlay_showing) return;
+    if (keyboard) {
+        app_t *app=c->global;
+        app_start_text_input(&app->ui.input,0,app->ui.height/2-40,app->ui.width,40);
+        session_screen_keyboard_opened(app->session);
+    } else show_overlay(c);
+}
+
 bool show_overlay(streaming_controller_t *controller) {
-    if (overlay_showing) {
+    if (overlay_showing || !controller->global->session || !session_has_input(controller->global->session)) {
         return false;
     }
     bool was_shown = streaming_stats_shown();
     session_cancel_screen_touch(controller->global->session);
     overlay_showing = true;
+    if (controller->pad) lv_obj_add_flag(controller->pad,LV_OBJ_FLAG_HIDDEN);
     if (!was_shown) { stats_reopened(); }
     session_set_video_stats_enabled(controller->global->session, streaming_stats_shown());
     lv_obj_clear_flag(controller->base.obj, LV_OBJ_FLAG_HIDDEN);
@@ -334,6 +433,9 @@ bool show_overlay(streaming_controller_t *controller) {
     streaming_refresh_stats();
 
     app_stop_text_input(&controller->global->ui.input);
+    if (controller->global->session && session_has_input(controller->global->session)) {
+        session_screen_keyboard_closed(controller->global->session);
+    }
 
     update_buttons_layout(controller);
     return true;
@@ -347,6 +449,7 @@ static void hide_overlay(lv_event_t *event) {
         return;
     }
     overlay_showing = false;
+    if (controller->pad) lv_obj_clear_flag(controller->pad,LV_OBJ_FLAG_HIDDEN);
     session_set_video_stats_enabled(controller->global->session, streaming_stats_shown());
     app_set_mouse_grab(&global->input, true);
     session_set_mouse_grab(controller->global->session, true);

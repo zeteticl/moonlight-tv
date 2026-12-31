@@ -23,7 +23,7 @@ lv_obj_t *appitem_view(apps_fragment_t *controller, lv_obj_t *parent) {
 
     lv_obj_set_style_outline_opa(item, LV_OPA_COVER, LV_STATE_FOCUS_KEY);
 
-    if (!app_configuration->lab.fast_ui) {
+    if (!app_configuration->lab.lightweight) {
         lv_obj_set_style_transform_pivot_x(item, controller->col_width / 2, 0);
         lv_obj_set_style_transform_pivot_y(item, controller->col_height / 2, 0);
 
@@ -67,9 +67,9 @@ void appitem_style_init(appitem_styles_t *style) {
     lv_style_init(&style->cover);
     lv_style_set_pad_all(&style->cover, 0);
     lv_style_set_radius(&style->cover, LV_DPX(2));
-    lv_style_set_clip_corner(&style->cover, !app_configuration->lab.fast_ui);
+    lv_style_set_clip_corner(&style->cover, !app_configuration->lab.lightweight);
     lv_style_set_shadow_opa(&style->cover, LV_OPA_40);
-    lv_style_set_shadow_width(&style->cover, app_configuration->lab.fast_ui ? 0 : LV_DPX(15));
+    lv_style_set_shadow_width(&style->cover, app_configuration->lab.lightweight ? 0 : LV_DPX(15));
     lv_style_set_shadow_ofs_y(&style->cover, LV_DPX(3));
     lv_style_set_outline_color(&style->cover, lv_color_lighten(lv_palette_main(LV_PALETTE_BLUE), 30));
     lv_style_set_outline_width(&style->cover, LV_DPX(2));
@@ -145,7 +145,8 @@ static void appitem_draw_decor(lv_event_t *e) {
 static void appitem_selected(lv_event_t *e) {
     lv_obj_t *item = lv_event_get_current_target(e);
     appitem_viewholder_t *holder = lv_obj_get_user_data(item);
-    lv_label_set_long_mode(holder->title, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    if (app_configuration->lab.menu_mode < 3)
+        lv_label_set_long_mode(holder->title, LV_LABEL_LONG_SCROLL_CIRCULAR);
 }
 
 static void appitem_deselected(lv_event_t *e) {

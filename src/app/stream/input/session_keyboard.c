@@ -62,7 +62,7 @@ static struct KeysDown *_pressed_keys;
 #undef LINKEDLIST_PREFIX
 #undef LINKEDLIST_DOUBLE
 
-static int keydown_count = 0;
+
 
 #if TARGET_WEBOS
 
@@ -424,11 +424,6 @@ void stream_input_handle_key(stream_input_t *input, const SDL_KeyboardEvent *eve
     }
 
     if (!input->view_only) {
-        if (event->state == SDL_PRESSED) {
-            keydown_count++;
-        } else if (event->state == SDL_RELEASED) {
-            keydown_count--;
-        }
         LiSendKeyboardEvent(0x8000 | keyCode,
                             event->state == SDL_PRESSED ? KEY_ACTION_DOWN : KEY_ACTION_UP,
                             modifiers);
@@ -451,8 +446,9 @@ void stream_input_handle_key(stream_input_t *input, const SDL_KeyboardEvent *eve
 }
 
 void stream_input_handle_text(stream_input_t *input, const SDL_TextInputEvent *event) {
-    if (keydown_count) {
-        commons_log_verbose("Input", "Ignoring duplicated text input %s. Pressed keys: %d", event->text, keydown_count);
+    // Shortcut releases may have no matching press. Use the actual key list
+    // and never log typed text or forward it from a view-only session.
+    if (input->view_only || _pressed_keys != NULL) {
         return;
     }
     size_t len = strlen(event->text);

@@ -33,6 +33,7 @@ typedef struct _HTTP_DATA {
 
 HTTP *http_create(const char *keydir);
 
+int http_request_limited(HTTP *http, char *url, HTTP_DATA *data, long limit_ms);
 int http_request(HTTP *http, char *url, HTTP_DATA * data);
 
 void http_destroy(HTTP *http);

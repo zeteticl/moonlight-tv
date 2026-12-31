@@ -80,7 +80,10 @@ int main(int argc, char **argv) {
     lv_obj_update_layout(view);
     CHECK(lv_group_get_obj_count(group) == LAB_COUNT);
     CHECK(inside(view,detail) && inside(g.footer,view));
-    CHECK(lv_obj_get_child_cnt(view) == LAB_COUNT + 6);
+    lv_label_set_text(g.timing,"UI avg / P95 / max    120 / 300 / 999 ms    (32 inputs)");
+    lv_obj_update_layout(view);
+    CHECK(inside(g.timing,view) && g.footer->coords.y2 < g.timing->coords.y1);
+    CHECK(lv_obj_get_child_cnt(view) == LAB_COUNT + 7);
     int route[] = {0,1,2,3,7,6,5,4,0};
     uint32_t keys[] = {LV_KEY_DOWN,LV_KEY_DOWN,LV_KEY_DOWN,LV_KEY_RIGHT,
                        LV_KEY_UP,LV_KEY_UP,LV_KEY_UP,LV_KEY_LEFT};

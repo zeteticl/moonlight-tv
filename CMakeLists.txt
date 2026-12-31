@@ -2,11 +2,10 @@ cmake_minimum_required(VERSION 3.19)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 option(MOONLIGHT_LAB_IN_PLACE "Replace the original webOS client and reuse its configuration" OFF)
+set(MOONLIGHT_VERSION "2.1.0")
 if (MOONLIGHT_LAB_IN_PLACE)
-    set(MOONLIGHT_VERSION "1.6.38")
     set(MOONLIGHT_LAB_TITLE "Moonlight Lab Main")
 else ()
-    set(MOONLIGHT_VERSION "1.0.2")
     set(MOONLIGHT_LAB_TITLE "Moonlight Lab")
 endif ()
 

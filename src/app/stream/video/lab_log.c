@@ -31,6 +31,28 @@ static long resident_kib(void) {
     return -1;
 }
 
+static int lab_read_number(const char *path, int scale) {
+#ifdef __linux__
+    FILE *file = fopen(path, "r");
+    if (file) {
+        long value = -1;
+        int read = fscanf(file, "%ld", &value);
+        fclose(file);
+        if (read == 1 && value >= scale && value / scale < 100000) return (int)(value / scale);
+    }
+#endif
+    return -1;
+}
+
+void lab_read_system(uint64_t *cpu, unsigned ms, int *pct, int *rss, int *temp, int *mhz) {
+    uint64_t now = cpu_us();
+    *pct = *cpu && now >= *cpu && ms ? (int)((now - *cpu) / (10ull * ms)) : -1;
+    *cpu = now;
+    *rss = (int)resident_kib();
+    *temp = lab_read_number("/sys/class/thermal/thermal_zone0/temp", 1000);
+    *mhz = lab_read_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", 1000);
+}
+
 void lab_log_close(lab_log_t *log) {
     if (log->file) fclose(log->file);
     *log = (lab_log_t){0};
@@ -74,9 +96,11 @@ void lab_log_sample(lab_log_t *log, const lab_window_t *w, uint32_t ms, uint32_t
                host_tenths, submit_us, decoder_us, rtt, variance, w->copy_us, w->feed_us);
     }
     if (log->history) {
+        APPEND("ML_LAB_V2 mode=%d target_kbps=%d advised_kbps=%d depth=%d p95_ms=%d p99_ms=%d resets=%d\n",
+               w->mode, w->target, w->advised, w->depth, w->p95, w->p99, w->resets);
         APPEND("ML_VIDEO_V1 duration_ms=%u bytes=%" PRIu64 " mbps=%.3f gaps=%u not_ready=%u "
-               "decoder_idr=%u loss_idr=%u\n", ms, w->bytes, lab_mbps(w->bytes, ms), gaps,
-               w->pauses, w->refreshes, w->retries);
+               "decoder_idr=%u loss_idr=%u queued=%d max_wait_us=%u\n", ms, w->bytes, lab_mbps(w->bytes, ms), gaps,
+               w->pauses, w->refreshes, w->retries, (int)w->queued, w->max_queue_us);
     }
     if (log->system) {
         uint64_t now = cpu_us();

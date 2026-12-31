@@ -14,6 +14,7 @@
 #include "backend/apploader/apploader.h"
 #include <errors.h>
 #include <assert.h>
+#include <string.h>
 
 #include "lvgl/lv_ext_utils.h"
 #include "lvgl/util/lv_app_utils.h"
@@ -92,6 +93,14 @@ static void action_cb_host_reload(apps_fragment_t *controller, lv_obj_t *buttons
 
 static void action_cb_pair(apps_fragment_t *controller, lv_obj_t *buttons, uint16_t index);
 
+static void action_cb_wake_cancel(apps_fragment_t *controller, lv_obj_t *buttons, uint16_t index);
+
+static void wake_retry_start(apps_fragment_t *controller);
+
+static void wake_retry_stop(apps_fragment_t *controller);
+
+static void wake_retry_tick(lv_timer_t *timer);
+
 static void update_grid_config(apps_fragment_t *controller);
 
 static void open_context_menu(apps_fragment_t *fragment, appitem_viewholder_t *holder);
@@ -145,6 +154,11 @@ const lv_fragment_class_t apps_controller_class = {
         .instance_size = sizeof(apps_fragment_t),
 };
 
+// Wake-on-LAN only starts the machine; the streaming service takes a while longer to listen.
+// Poll for up to two minutes so a cold boot completes without the user pressing Retry.
+#define WAKE_RETRY_INTERVAL_MS 3000
+#define WAKE_RETRY_TIMEOUT_MS 120000
+
 static const char *action_labels_offline[] = {translatable("Wake"), translatable("Retry"), ""};
 static const action_cb_t action_callbacks_offline[] = {action_cb_wol, action_cb_host_reload};
 static const char *action_labels_error[] = {translatable("Retry"), ""};
@@ -152,6 +166,8 @@ static const action_cb_t action_callbacks_error[] = {action_cb_host_reload};
 static const char *actions_unpaired[] = {translatable("Pair"), ""};
 static const action_cb_t action_callbacks_unpaired[] = {action_cb_pair};
 static const char *actions_apps_none[] = {""};
+static const char *action_labels_waking[] = {translatable("Cancel"), ""};
+static const action_cb_t action_callbacks_waking[] = {action_cb_wake_cancel};
 
 static void apps_controller_ctor(lv_fragment_t *self, void *args) {
     apps_fragment_t *controller = (apps_fragment_t *) self;
@@ -169,7 +185,10 @@ static void apps_controller_ctor(lv_fragment_t *self, void *args) {
 
 static void apps_controller_dtor(lv_fragment_t *self) {
     apps_fragment_t *fragment = (apps_fragment_t *) self;
+    // The timer outlives the object tree, so it has to go before the fragment memory does.
+    wake_retry_stop(fragment);
     appitem_style_deinit(&fragment->appitem_style);
+    free(fragment->apploader_error);
     apploader_destroy(fragment->apploader);
     if (fragment->apploader_apps != NULL) {
         apploader_list_free(fragment->apploader_apps);
@@ -258,7 +277,8 @@ static void update_grid_config(apps_fragment_t *controller) {
     lv_obj_t *applist = controller->applist;
     lv_obj_update_layout(applist);
     lv_coord_t applist_width = lv_obj_get_width(applist);
-    int col_count = LV_CLAMP(2, applist_width / lv_dpx(120), 5);
+    bool compact = app_configuration->lab.compact;
+    int col_count = LV_CLAMP(2, applist_width / lv_dpx(compact ? 100 : 120), (compact ? 7 : 5));
     lv_coord_t col_width = (applist_width - lv_obj_get_style_pad_left(applist, 0) -
                             lv_obj_get_style_pad_right(applist, 0) -
                             lv_obj_get_style_pad_column(applist, 0) * (col_count - 1)) / col_count;
@@ -276,6 +296,8 @@ static void on_destroy_view(lv_fragment_t *self, lv_obj_t *view) {
     LV_UNUSED(view);
     current_instance = NULL;
     apps_fragment_t *controller = (apps_fragment_t *) self;
+    controller->wake_request = 0;
+    wake_retry_stop(controller);
     controller->show_hidden_apps = false;
     pcmanager_unregister_listener(pcmanager, &pc_listeners);
     coverloader_unref(controller->coverloader);
@@ -332,8 +354,24 @@ static void host_info_cb(int result, const char *error, const uuidstr_t *uuid, v
     lv_btnmatrix_clear_btn_ctrl_all(controller->actions, LV_BTNMATRIX_CTRL_DISABLED);
 }
 
+// Callbacks only carry a generation number, never a pointer to a destroyed view.
+static uintptr_t wake_generation;
+static uintptr_t next_wake_id(void) {
+    if (++wake_generation == 0) ++wake_generation;
+    return wake_generation;
+}
+
+static void wake_poll_done(int result, const char *error, const uuidstr_t *uuid, void *userdata) {
+    LV_UNUSED(result);
+    LV_UNUSED(error);
+    apps_fragment_t *c = current_instance;
+    if (c && c->wake_poll == (uintptr_t)userdata && uuidstr_t_equals_t(&c->uuid, uuid)) c->wake_poll = 0;
+}
+
 static void send_wol_cb(int result, const char *error, const uuidstr_t *uuid, void *userdata) {
-    LV_UNUSED(userdata);
+    LV_UNUSED(error);
+    if (!current_instance || current_instance->wake_request != (uintptr_t)userdata) return;
+    current_instance->wake_request = 0;
     apps_fragment_t *controller = current_instance;
     if (controller == NULL) { return; }
     if (!uuidstr_t_equals_t(&controller->uuid, uuid)) { return; }
@@ -341,7 +379,15 @@ static void send_wol_cb(int result, const char *error, const uuidstr_t *uuid, vo
     lv_btnmatrix_clear_btn_ctrl_all(controller->actions, LV_BTNMATRIX_CTRL_DISABLED);
     const SERVER_STATE *state = pcmanager_state(pcmanager, &controller->uuid);
     if (state == NULL) { return; }
-    if (state->code & SERVER_STATE_ONLINE || result != GS_OK) { return; }
+    if (state->code & SERVER_STATE_ONLINE) { return; }
+    if (app_configuration->wol_keep_retrying) {
+        // The result is deliberately ignored here. worker_wol reports its last failed probe, which
+        // after a cold boot is usually just its own short window expiring, and ECONNREFUSED means
+        // the machine is up but the streaming service is not listening yet. Both mean keep waiting.
+        wake_retry_start(controller);
+        return;
+    }
+    if (result != GS_OK) { return; }
     pcmanager_request_update(pcmanager, &controller->uuid, host_info_cb, NULL);
 }
 
@@ -352,6 +398,16 @@ static void update_view_state(apps_fragment_t *controller) {
     parent_controller->detail_changing = true;
     const SERVER_STATE *state = pcmanager_state(pcmanager, &controller->uuid);
     if (state == NULL) {
+        parent_controller->detail_changing = false;
+        return;
+    }
+    if (state->code & SERVER_STATE_ONLINE) wake_retry_stop(controller);
+    if (controller->wake_retry_timer) {
+        show_error(controller, locstr("Waking computer"),
+                   locstr("Checking for up to 2 minutes. Cancel stops future checks. The PC may still start."), NULL);
+        set_actions(controller, action_labels_waking, action_callbacks_waking);
+        lv_btnmatrix_clear_btn_ctrl_all(controller->actions, LV_BTNMATRIX_CTRL_DISABLED);
+        // A poll must not steal focus from the sidebar.
         parent_controller->detail_changing = false;
         return;
     }
@@ -375,7 +431,7 @@ static void update_view_state(apps_fragment_t *controller) {
                 case APPLOADER_STATE_ERROR: {
                     // apploader has error
                     show_error(controller, locstr("Failed to load apps"),
-                               locstr("Press \"Retry\" to load again.\n\nRestart your computer if error persists."),
+                               locstr("Choose Retry. If this keeps happening, check that the streaming service is running on your PC."),
                                controller->apploader_error);
 
                     set_actions(controller, action_labels_error, action_callbacks_error);
@@ -404,7 +460,7 @@ static void update_view_state(apps_fragment_t *controller) {
         case SERVER_STATE_ERROR: {
             // server has error
             show_error(controller, locstr("Host error"),
-                       locstr("Press \"Retry\" to load again.\n\nRestart your computer if error persists."),
+                       locstr("Choose Retry. If this keeps happening, check that the streaming service is running on your PC."),
                        state->error.errmsg);
 
             set_actions(controller, action_labels_error, action_callbacks_error);
@@ -519,16 +575,29 @@ static void appload_loaded(apploader_list_t *apps, void *userdata) {
 static void appload_errored(int code, const char *error, void *userdata) {
     LV_UNUSED(code);
     apps_fragment_t *fragment = userdata;
-    fragment->apploader_error = error;
+    free(fragment->apploader_error);
+    fragment->apploader_error = error ? strdup(error) : NULL;
     update_view_state(fragment);
 }
 
 static void appitem_bind(apps_fragment_t *controller, lv_obj_t *item, apploader_item_t *app) {
     appitem_viewholder_t *holder = lv_obj_get_user_data(item);
 
-    coverloader_display(controller->coverloader, &controller->uuid, app->base.id, item,
-                        controller->col_width, controller->col_height);
-    lv_label_set_text(holder->title, app->base.name);
+    // Reuse a loaded cover only for the same app and size. Retry placeholders
+    // after failures and eviction, even when the app ID has not changed.
+    const void *cover = lv_img_get_src(item);
+    if (app_configuration->lab.menu_mode == 3) {
+        if (cover != &holder->styles->defcover_src) lv_img_set_src(item,&holder->styles->defcover_src);
+    } else if (!cover || cover == &holder->styles->defcover_src || holder->app_id != app->base.id ||
+        holder->cover_width != controller->col_width || holder->cover_height != controller->col_height) {
+        holder->cover_width = controller->col_width;
+        holder->cover_height = controller->col_height;
+        coverloader_display(controller->coverloader, &controller->uuid, app->base.id, item,
+                            controller->col_width, controller->col_height);
+    }
+    if (strcmp(lv_label_get_text(holder->title), app->base.name) != 0) {
+        lv_label_set_text(holder->title, app->base.name);
+    }
 
     int current_id = pcmanager_server_current_app(pcmanager, &controller->uuid);
     if (current_id == app->base.id) {
@@ -683,7 +752,8 @@ static void actions_click_cb(lv_event_t *event) {
 static void action_cb_wol(apps_fragment_t *controller, lv_obj_t *buttons, uint16_t index) {
     LV_UNUSED(index);
     lv_btnmatrix_set_btn_ctrl_all(buttons, LV_BTNMATRIX_CTRL_DISABLED);
-    pcmanager_send_wol(pcmanager, &controller->uuid, send_wol_cb, NULL);
+    controller->wake_request = next_wake_id();
+    pcmanager_send_wol(pcmanager, &controller->uuid, send_wol_cb, (void *)controller->wake_request);
 }
 
 static void action_cb_host_reload(apps_fragment_t *controller, lv_obj_t *buttons, uint16_t index) {
@@ -696,6 +766,56 @@ static void action_cb_pair(apps_fragment_t *controller, lv_obj_t *buttons, uint1
     LV_UNUSED(buttons);
     LV_UNUSED(index);
     pair_dialog_open(&controller->uuid);
+}
+
+static void action_cb_wake_cancel(apps_fragment_t *controller, lv_obj_t *buttons, uint16_t index) {
+    LV_UNUSED(buttons);
+    LV_UNUSED(index);
+    wake_retry_stop(controller);
+    update_view_state(controller);
+}
+
+static void wake_retry_start(apps_fragment_t *controller) {
+    if (controller->wake_retry_timer != NULL) {
+        return;
+    }
+    controller->wake_retry_deadline = SDL_GetTicks() + WAKE_RETRY_TIMEOUT_MS;
+    controller->wake_retry_timer = lv_timer_create(wake_retry_tick, WAKE_RETRY_INTERVAL_MS, controller);
+    update_view_state(controller);
+}
+
+static void wake_retry_stop(apps_fragment_t *controller) {
+    if (controller->wake_retry_timer == NULL) {
+        return;
+    }
+    lv_timer_del(controller->wake_retry_timer);
+    controller->wake_retry_timer = NULL;
+    controller->wake_retry_deadline = 0;
+    controller->wake_poll = 0;
+}
+
+static void wake_retry_tick(lv_timer_t *timer) {
+    apps_fragment_t *controller = timer->user_data;
+    // The fragment may have been swapped out without its destructor running yet.
+    if (controller != current_instance || !controller->base.managed->obj_created) {
+        wake_retry_stop(controller);
+        return;
+    }
+    const SERVER_STATE *state = pcmanager_state(pcmanager, &controller->uuid);
+    if (!state || (state->code & SERVER_STATE_ONLINE)) {
+        // on_host_updated() takes it from here and loads the app list.
+        wake_retry_stop(controller);
+        return;
+    }
+    if (SDL_TICKS_PASSED(SDL_GetTicks(), controller->wake_retry_deadline)) {
+        wake_retry_stop(controller);
+        update_view_state(controller);
+        return;
+    }
+    if (!controller->wake_poll) {
+        controller->wake_poll = next_wake_id();
+        pcmanager_request_update(pcmanager, &controller->uuid, wake_poll_done, (void *)controller->wake_poll);
+    }
 }
 
 static void open_context_menu(apps_fragment_t *fragment, appitem_viewholder_t *holder) {

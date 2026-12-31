@@ -2,6 +2,8 @@
 // Feed one-packet synthetic HEVC frames. No sockets, UI, decoder or real time.
 #include "Limelight-internal.h"
 #include "frame_stats.h"
+#include "lab_delivery.h"
+#include "idr_retry.h"
 #include <stdio.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d failed: %s\n", __LINE__, #x); exit(1); } } while (0)
@@ -32,16 +34,30 @@ void connectionDetectedFrameLoss(uint32_t first, uint32_t last) { abort(); }
 void connectionReceivedCompleteFrame(uint32_t index, bool ltr) {}
 void notifyKeyFrameReceived(void) {}
 
-// Direct-submit never puts entries in the worker queue.
+// Queued tests place a deterministic one-slot handoff in front of the
+// real common-c completion path. No OS scheduling or decoder is simulated.
+static void *pending;
+static bool overflow;
 int LbqInitializeLinkedBlockingQueue(PLINKED_BLOCKING_QUEUE q, int capacity) { return 0; }
 PLINKED_BLOCKING_QUEUE_ENTRY LbqDestroyLinkedBlockingQueue(PLINKED_BLOCKING_QUEUE q) { return NULL; }
 PLINKED_BLOCKING_QUEUE_ENTRY LbqFlushQueueItems(PLINKED_BLOCKING_QUEUE q) { return NULL; }
 int LbqGetItemCount(PLINKED_BLOCKING_QUEUE q) { return 0; }
 void LbqSignalQueueShutdown(PLINKED_BLOCKING_QUEUE q) {}
 void LbqSignalQueueUserWake(PLINKED_BLOCKING_QUEUE q) {}
-int LbqOfferQueueItem(PLINKED_BLOCKING_QUEUE q, void *item, PLINKED_BLOCKING_QUEUE_ENTRY entry) { abort(); }
+int LbqOfferQueueItem(PLINKED_BLOCKING_QUEUE q, void *item, PLINKED_BLOCKING_QUEUE_ENTRY entry) {
+    CHECK(!(VideoCallbacks.capabilities & CAPABILITY_DIRECT_SUBMIT));
+    if (overflow) return LBQ_BOUND_EXCEEDED;
+    CHECK(!pending);
+    pending = item;
+    return LBQ_SUCCESS;
+}
 int LbqWaitForQueueElement(PLINKED_BLOCKING_QUEUE q, void **item) { abort(); }
-int LbqPollQueueElement(PLINKED_BLOCKING_QUEUE q, void **item) { abort(); }
+int LbqPollQueueElement(PLINKED_BLOCKING_QUEUE q, void **item) {
+    if (!pending) return LBQ_NO_ELEMENT;
+    *item = pending;
+    pending = NULL;
+    return LBQ_SUCCESS;
+}
 int LbqPeekQueueElement(PLINKED_BLOCKING_QUEUE q, void **item) { abort(); }
 
 static void frame(uint32_t index, uint64_t timestamp, bool keyframe) {
@@ -66,6 +82,13 @@ static void frame(uint32_t index, uint64_t timestamp, bool keyframe) {
     header[3] = keyframe ? 2 : 1;
     memcpy(header + 8, keyframe ? idr : delta, size);
     queueRtpPacket(&entry);
+    if (pending) {
+        VIDEO_FRAME_HANDLE handle;
+        PDECODE_UNIT du;
+        CHECK(LiPollNextVideoFrame(&handle, &du));
+        CHECK((uint32_t)du->frameNumber == index);
+        LiCompleteVideoFrame(handle, submitted(du));
+    }
 }
 
 static void test_recovery(void) {
@@ -136,7 +159,25 @@ int main(void) {
     ml_lab_limit(false);
 #endif
     test_measurements();
+    CHECK(lab_video_capabilities(CAPABILITY_DIRECT_SUBMIT | 0x400, true) == 0x400);
+    CHECK(lab_video_capabilities(CAPABILITY_DIRECT_SUBMIT, false) == CAPABILITY_DIRECT_SUBMIT);
+#ifdef QUEUED_TEST
+    VideoCallbacks.capabilities = lab_video_capabilities(VideoCallbacks.capabilities, true);
+    initializeVideoDepacketizer(StreamConfig.packetSize);
+    overflow = true;
+    frame(1, 10, true);
+    CHECK(requests == 1 && !pending && submissions == 0);
+    overflow = false;
+    frame(2, 20, true);
+    CHECK(submissions == 1);
+    destroyVideoDepacketizer();
+    requests = submissions = 0;
+#endif
     test_recovery();
+#if LIMITED_RETRIES
+    CHECK(ml_lab_requests() > 0);
+    CHECK(ml_lab_requests() == 0);
+#endif
     puts("PASS video sequence, host latency, IDR retry and recovery");
     return 0;
 }

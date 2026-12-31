@@ -1,4 +1,6 @@
 #include "streaming.controller.h"
+#include "app.h"
+#include "stream/video/lab_policy.h"
 
 #include "util/i18n.h"
 #include "util/font.h"
@@ -87,6 +89,16 @@ lv_obj_t *streaming_scene_create(lv_fragment_t *self, lv_obj_t *parent) {
     lv_obj_add_style(vmouse_label, &controller->overlay_button_label_style, 0);
     lv_label_set_text(vmouse_label, locstr("Virtual Mouse"));
 
+    controller->quick = NULL;
+    if (app_configuration->lab.quick) {
+        controller->quick = lv_btn_create(overlay);
+        lv_obj_add_style(controller->quick,&controller->overlay_button_style,0);
+        lv_obj_add_style(controller->quick,&controller->overlay_button_style_focused,LV_STATE_FOCUS_KEY);
+        lv_obj_align(controller->quick,LV_ALIGN_TOP_LEFT,LV_DPX(26),LV_DPX(26));
+        lv_obj_t *label=lv_label_create(controller->quick);
+        lv_label_set_text_fmt(label,"Next mode: %s",lab_engine_name(app_configuration->lab.engine));
+        lv_obj_add_flag(controller->quick,LV_OBJ_FLAG_EVENT_BUBBLE);
+    }
     lv_obj_t *actions_spacing = lv_obj_create(actions);
     lv_obj_remove_style_all(actions_spacing);
     lv_obj_set_flex_grow(actions_spacing, 1);
@@ -132,6 +144,19 @@ lv_obj_t *streaming_scene_create(lv_fragment_t *self, lv_obj_t *parent) {
     controller->stats_items.drop_rate = stat_label(stats, "Video frame gaps");
     controller->stats_items.host_latency = stat_label(stats, "Host processing latency");
     controller->stats_items.vdec_latency = stat_label(stats, "Decoder latency");
+    lv_obj_set_style_max_height(stats, lv_disp_get_ver_res(disp) - LV_DPX(112), 0);
+    controller->extra = lv_label_create(stats);
+    lv_obj_set_width(controller->extra,LV_PCT(100));
+    lv_obj_set_style_text_font(controller->extra,lv_theme_get_font_small(stats),0);
+    lv_obj_set_style_pad_hor(controller->extra,LV_DPX(15),0);
+    lv_obj_set_style_text_color(controller->extra,lv_color_hex(0x93f4dc),0);
+    lv_label_set_text_static(controller->extra,"");
+    controller->graph = lv_line_create(stats);
+    lv_obj_set_style_line_color(controller->graph,lv_color_hex(0x38dbb8),0);
+    lv_obj_set_style_line_width(controller->graph,LV_DPX(2),0);
+    lv_obj_set_size(controller->graph,LV_PCT(100),LV_DPX(38));
+    lv_obj_add_flag(controller->graph,LV_OBJ_FLAG_HIDDEN);
+    controller->pad = NULL;
 
 
     lv_obj_add_flag(overlay, LV_OBJ_FLAG_HIDDEN);
@@ -190,6 +215,8 @@ static lv_obj_t *stat_label(lv_obj_t *parent, const char *title) {
     lv_label_set_text(label, title);
     lv_obj_set_style_text_font(label, lv_theme_get_font_small(container), 0);
     lv_obj_t *value = lv_label_create(container);
+    lv_obj_set_flex_grow(value,1);
+    lv_obj_set_style_text_align(value,LV_TEXT_ALIGN_RIGHT,0);
     lv_obj_set_style_text_font(value, lv_theme_get_font_small(container), 0);
     return value;
 }

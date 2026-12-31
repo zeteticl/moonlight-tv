@@ -9,7 +9,7 @@ static inline void lab_content(lab_grid_t *g, lv_obj_t *view, bool *values[LAB_C
         locstr("MENU AND LOGS"),
         locstr("On"),
         locstr("Off"),
-        locstr("Stream changes apply next session. Logs stay on this TV. Each logged session replaces the last (1 MiB max). No video, audio, addresses or pairing data."),
+        locstr("Stream changes apply next session. The latest log stays on this TV (1 MiB max). No audio, video, addresses or pairing data."),
     };
     lab_grid_create(g, view, copy);
     lab_grid_add(g, view, 0, values[0], locstr("Keyframe retry limit"),
@@ -24,16 +24,16 @@ static inline void lab_content(lab_grid_t *g, lv_obj_t *view, bool *values[LAB_C
     lab_grid_add(g, view, 3, values[3], locstr("Video bitrate"),
                  locstr("Show received video Mbps in Performance, calculated from compressed bytes per second."),
                  copy[4], copy[5]);
-    lab_grid_add(g, view, 4, values[4], locstr("Fast menus"),
-                 locstr("Reduce animations and refresh on arrow presses. Reopen Settings for all changes."),
+    lab_grid_add(g, view, 4, values[4], locstr("Fast navigation"),
+                 locstr("Hold an arrow to skip page previews. Press OK to open the highlighted page."),
                  copy[4], copy[5]);
-    lab_grid_add(g, view, 5, values[5], locstr("Benchmark #640"),
+    lab_grid_add(g, view, 5, values[5], locstr("Stream logging"),
                  locstr("Log frames, copy time, decoder feed time, latency and RTT each second, even with the panel closed."),
                  copy[4], copy[5]);
     lab_grid_add(g, view, 6, values[6], locstr("Bitrate history"),
                  locstr("Log Mbps, frame gaps, decoder pauses and keyframe requests. Gaps alone do not prove packet loss."),
                  copy[4], copy[5]);
     lab_grid_add(g, view, 7, values[7], locstr("App CPU and memory"),
-                 locstr("Log CPU and memory for this app only. Multiple cores can exceed 100%. Temperature is unavailable."),
+                 locstr("Log app CPU and memory. Multiple cores can exceed 100%. Live sensors show n/a if blocked."),
                  copy[4], copy[5]);
 }

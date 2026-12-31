@@ -1,4 +1,5 @@
 #include "coverloader.h"
+#include "backend/pcmanager/priv.h"
 #include "app.h"
 #include "appitem.view.h"
 
@@ -35,7 +36,7 @@ typedef struct img_loader_req_t {
     uuidstr_t server_id;
     int id;
     lv_obj_t *target;
-    lv_coord_t target_width, target_height;
+    lv_coord_t target_width, target_height, target_radius;
     memcache_item_t *src;
     bool finished;
     SDL_Surface *cached;
@@ -79,7 +80,7 @@ static void coverloader_filecache_put(coverloader_req_t *req);
 
 static bool coverloader_fetch(coverloader_req_t *req);
 
-static void coverloader_run_on_main(img_loader_t *loader, img_loader_run_on_main_fn fn, void *args);
+static bool coverloader_run_on_main(img_loader_t *loader, img_loader_run_on_main_fn fn, void *args);
 
 static void img_loader_start_cb(coverloader_req_t *req);
 
@@ -177,9 +178,14 @@ void coverloader_unref(coverloader_t *loader) {
 
 void coverloader_display(coverloader_t *loader, const uuidstr_t *uuid, int id, lv_obj_t *target,
                          lv_coord_t target_width, lv_coord_t target_height) {
-    coverloader_req_t *existing = reqlist_find_by(loader->reqlist, target, reqlist_find_by_target);
-    if (existing && existing->task) {
-        img_loader_cancel(loader->base_loader, existing->task);
+    /* Requests already running will finish even if cancelled, so make sure none of them can touch the target anymore */
+    coverloader_req_t *existing;
+    while ((existing = reqlist_find_by(loader->reqlist, target, reqlist_find_by_target)) != NULL) {
+        lv_obj_remove_event_cb_with_user_data(target, target_deleted_cb, existing);
+        existing->target = NULL;
+        if (existing->task) {
+            img_loader_cancel(loader->base_loader, existing->task);
+        }
     }
 
     coverloader_req_t *req = reqlist_new();
@@ -189,6 +195,7 @@ void coverloader_display(coverloader_t *loader, const uuidstr_t *uuid, int id, l
     req->target = target;
     req->target_width = target_width;
     req->target_height = target_height;
+    req->target_radius = lv_obj_get_style_radius(target, 0);
     req->finished = false;
     lv_obj_add_event_cb(target, target_deleted_cb, LV_EVENT_DELETE, req);
     loader->reqlist = reqlist_append(loader->reqlist, req);
@@ -249,9 +256,10 @@ static void coverloader_memcache_put(coverloader_req_t *req) {
         SDL_Renderer *renderer = param->renderer;
 
         result = memcache_item_new();
+        if (!result) goto release_surface;
         result->target_width = req->target_width;
         result->target_height = req->target_height;
-        result->target_radius = lv_obj_get_style_radius(req->target, 0);
+        result->target_radius = req->target_radius;
         lv_img_dsc_t *src = &result->src;
         lv_sdl_img_data_t *data = &result->data;
         data->type = LV_SDL_IMG_TYPE_TEXTURE;
@@ -273,8 +281,15 @@ static void coverloader_memcache_put(coverloader_req_t *req) {
         data->data.texture = SDL_CreateTextureFromSurface(renderer, cached);
         src->data_size = sizeof(lv_sdl_img_data_t);
         src->data = (const uint8_t *) data;
-        lv_lru_set(req->loader->mem_cache, &key, sizeof(key), result, value_length);
+        if (!data->data.texture ||
+            lv_lru_set(req->loader->mem_cache, &key, sizeof(key), result, value_length) != LV_LRU_OK) {
+            if (data->data.texture) SDL_DestroyTexture(data->data.texture);
+            free(result);
+            result = NULL;
+        }
     }
+release_surface:
+    req->cached = NULL;
     req->src = result;
     req->finished = true;
     if (cached->userdata) {
@@ -344,6 +359,10 @@ static bool coverloader_filecache_get(coverloader_req_t *req) {
         srcrect.y = (sh - srcrect.h) / 2;
     }
     subimage_info_t *info = SDL_malloc(sizeof(subimage_info_t));
+    if (!info) {
+        SDL_FreeSurface(decoded);
+        return false;
+    }
     info->w = req->target_width;
     info->h = req->target_height;
     info->rect = srcrect;
@@ -357,7 +376,12 @@ static bool coverloader_filecache_get(coverloader_req_t *req) {
     const SDL_PixelFormat *format = decoded->format;
     SDL_Surface *scaled = SDL_CreateRGBSurface(0, sw, sh, format->BitsPerPixel,
                                                format->Rmask, format->Gmask, format->Bmask, format->Amask);
-    SDL_BlitScaled(decoded, NULL, scaled, NULL);
+    if (!scaled || SDL_BlitScaled(decoded, NULL, scaled, NULL) != 0) {
+        SDL_free(info);
+        SDL_FreeSurface(scaled);
+        SDL_FreeSurface(decoded);
+        return false;
+    }
     SDL_FreeSurface(decoded);
     scaled->userdata = info;
     req->cached = scaled;
@@ -381,25 +405,29 @@ static bool coverloader_fetch(coverloader_req_t *req) {
         return NULL;
     }
 #endif
+    pcmanager_lock(pcmanager);
     const pclist_t *node = pcmanager_node(pcmanager, &req->server_id);
-    if (!node) {
-        return false;
-    }
+    PSERVER_DATA server = node && node->server ? serverdata_clone(node->server) : NULL;
+    pcmanager_unlock(pcmanager);
+    if (!server) return false;
     char path[4096];
     coverloader_cache_item_path(path, req);
     GS_CLIENT client = coverloader_gs_client(req->loader);
-    if (gs_download_cover(client, node->server, req->id, path) != GS_OK) {
+    int status = gs_download_cover(client, server, req->id, path);
+    serverdata_free(server);
+    if (status != GS_OK) {
         return false;
     }
     return coverloader_filecache_get(req);
 }
 
-static void coverloader_run_on_main(img_loader_t *loader, img_loader_run_on_main_fn fn, void *args) {
+static bool coverloader_run_on_main(img_loader_t *loader, img_loader_run_on_main_fn fn, void *args) {
     (void) loader;
-    app_bus_post(global, (bus_actionfunc) fn, args);
+    return app_bus_post(global, (bus_actionfunc) fn, args);
 }
 
 static void img_loader_start_cb(coverloader_req_t *req) {
+    if (!req->target) return;
     appitem_viewholder_t *holder = req->target->user_data;
     img_set_cover(req->target, NULL);
     lv_obj_add_flag(holder->title, LV_OBJ_FLAG_HIDDEN);
@@ -412,8 +440,11 @@ static void img_loader_result_cb(coverloader_req_t *req) {
         goto done;
     }
 
-    lv_obj_remove_event_cb(req->target, target_deleted_cb);
+    lv_obj_remove_event_cb_with_user_data(req->target, target_deleted_cb, req);
     appitem_viewholder_t *holder = req->target->user_data;
+    // A second completed download can evict the first texture between
+    // insertion and this callback. Resolve by key again on the UI thread.
+    if (req->finished) coverloader_memcache_get(req);
     img_set_cover(req->target, req->src);
     if (req->src) {
         lv_obj_add_flag(holder->title, LV_OBJ_FLAG_HIDDEN);
@@ -428,7 +459,7 @@ static void img_loader_result_cb(coverloader_req_t *req) {
 
 static void img_loader_cancel_cb(coverloader_req_t *req) {
     if (req->target) {
-        lv_obj_remove_event_cb(req->target, target_deleted_cb);
+        lv_obj_remove_event_cb_with_user_data(req->target, target_deleted_cb, req);
     }
     req->task = NULL;
     coverloader_t *loader = req->loader;
@@ -467,6 +498,7 @@ static void img_set_cover(lv_obj_t *obj, memcache_item_t *src) {
 
 struct memcache_item_t *memcache_item_new() {
     memcache_item_t *item = calloc(1, sizeof(memcache_item_t));
+    if (!item) return NULL;
     _lv_ll_init(&item->objs, sizeof(lv_obj_t *));
     return item;
 }

@@ -20,6 +20,8 @@ typedef struct {
     lv_obj_t *kbd_btn, *vmouse_btn;
     lv_obj_t *suspend_btn, *quit_btn;
     lv_obj_t *stats;
+    lv_obj_t *extra, *graph, *quick, *pad;
+    lv_point_t points[60];
     struct {
         lv_obj_t *decoder;
         lv_obj_t *audio;
@@ -54,6 +56,7 @@ void streaming_styles_reset(streaming_controller_t *controller);
 
 void streaming_overlay_resized(streaming_controller_t *controller);
 
+void streaming_touch_action(bool keyboard);
 bool streaming_overlay_shown();
 
 bool streaming_stats_shown();

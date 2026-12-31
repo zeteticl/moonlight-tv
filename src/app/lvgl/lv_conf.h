@@ -269,7 +269,9 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
  *   FONT USAGE
  *===================*/
 #define LV_USE_FREETYPE 1
-//#define LV_FREETYPE_CACHE_SIZE 32
+// The 16 KiB LVGL default evicts glyphs while switching between the three
+// menu sizes and icons. Keep an on-demand, bounded cache on webOS.
+#define LV_FREETYPE_CACHE_SIZE (512 * 1024)
 
 /*Montserrat fonts with ASCII range and some symbols using bpp = 4
  *https://fonts.google.com/specimen/Montserrat*/

@@ -1,0 +1,112 @@
+#include <stdlib.h>
+#include "lvgl/menu_options.h"
+#include "ui/settings/menu_bench_stats.h"
+#include "stream/video/lab_policy.h"
+#include "input/lab_touch.h"
+#include "lab_profiles.h"
+#include "input/lab_motion.h"
+#define CHECK(x) do {if (!(x)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}} while(0)
+
+int main(void) {
+    for (int mask=0;mask<4;mask++) {
+        lab_axes_t a=lab_sweep(0,15,mask&1,mask&2,50,750,false);
+        lab_axes_t b=lab_sweep(750,15,mask&1,mask&2,50,750,false);
+        lab_axes_t c=lab_sweep(0,15,mask&1,mask&2,50,750,true);
+        CHECK(a.left==((mask&1)?-16383:0) && a.right==((mask&2)?-16383:0));
+        CHECK(a.left==-b.left && a.right==-b.right && c.left==b.left && c.right==b.right);
+        CHECK(!lab_sweep(15000,15,true,true,75,750,false).left);
+        CHECK(!lab_sweep(14000,15,true,true,75,1000,false).right);
+    }
+    lab_policy_t p={.last_submit=100000};
+    int expect[]={0,0,2,0,5};
+    for(int i=0;i<LAB_MODE_COUNT;i++) {
+        CHECK(lab_schedule(&p,i,60,0,110000,150,9000,false)==expect[i]);
+        CHECK(lab_schedule(&p,i,60,1,110000,150,9000,false)==0);
+    }
+    for(int i=0;i<3;i++)
+        CHECK(lab_schedule(&p,LAB_LOW,60,3,130000,60000,9000,false)==(i==2?-1:0));
+    for(int i=0;i<20;i++) CHECK(lab_schedule(&p,LAB_LOW,60,4,140000,75000,9100,false)==0);
+    CHECK(lab_schedule(&p,LAB_LOW,60,4,150000,80000,14000,true)==0);
+    CHECK(p.resets==1);
+    uint64_t us=1234;
+    lab_interval(&p,us,0);
+    for (unsigned i=1;i<=100;i++) lab_interval(&p,us+=i*1000,5);
+    CHECK(lab_percentile(&p,95)==95 && lab_percentile(&p,99)==99 && p.peak==5);
+    lab_interval(&p,us+1000000,2);
+    CHECK(lab_percentile(&p,100)==100);
+    int rate=20000;
+    for(int i=0;i<2;i++) rate=lab_next_rate(&p,rate,5000,20000,1,1,2,60,5,2);
+    CHECK(rate==16000);
+    for(int i=0;i<8;i++) rate=lab_next_rate(&p,rate,5000,20000,1,1,0,60,5,2);
+    CHECK(rate==18000);
+    for(int i=0;i<150;i++) rate=lab_next_rate(&p,rate,5000,20000,0,2,6,60,50,20);
+    CHECK(rate==5000);
+    for(int i=0;i<150;i++) rate=lab_next_rate(&p,rate,5000,20000,0,2,0,60,6,1);
+    CHECK(rate==20000);
+    lab_result_t run={.fps=60,.height=1080};
+    lab_record(&run,1000,60,0,2500000,20,4);
+    lab_record(&run,1000,56,4,2000000,28,8);
+    char line[200];lab_summary(line,sizeof(line),LAB_ADAPT,&run);
+    CHECK(strstr(line,"18.0 Mbps") && strstr(line,"58.0 FPS") && strstr(line,"RTT 6.0 ms"));
+    lab_result_t suite[LAB_MODE_COUNT]={0};
+    CHECK(lab_best(suite)==-1);
+    for(int i=LAB_DIRECT;i>=0;i=lab_next_engine(i,true,false)) {
+        CHECK(lab_next_engine(i,false,false)==-1 && lab_next_engine(i,true,true)==-1);
+        lab_result_t *r=&suite[i];
+        r->fps=60;
+        for(int j=0;j<30;j++) {
+            CHECK(!lab_finished(r,30));
+            lab_record(r,1000,60,0,2200000,22,6);
+            r->submitted+=60;
+            r->submit_us+=60*1000*i;
+        }
+        CHECK(lab_finished(r,30));
+        lab_test_line(line,sizeof(line),i,r);
+        CHECK(strstr(line,"60.0 FPS"));
+    }
+    CHECK(lab_best(suite)==0 && lab_index(&suite[0])==100);
+    suite[0].submitted=900;
+    CHECK(lab_index(&suite[0])==50 && lab_best(suite)==1);
+    for(int i=0;i<LAB_MODE_COUNT;i++) {
+        suite[i].width=1920; suite[i].height=1080; suite[i].target_kbps=20000;
+        strcpy(suite[i].codec,"HEVC");
+    }
+    CHECK(lab_validity(suite)==LAB_VALID);
+    suite[3].motion_incomplete=true; CHECK(lab_validity(suite)==LAB_MOTION_STOPPED);
+    suite[3].motion_incomplete=false; suite[3].target_kbps=15000;
+    CHECK(lab_validity(suite)==LAB_CHANGED);
+    suite[3].target_kbps=20000; suite[3].received=0;
+    CHECK(lab_validity(suite)==LAB_MISSING);
+    lab_options_t ui={.profile=3,.engine=2,.ui_overlay=true};
+    menu_result_t reports[4]={0};
+    for(int i=0;i<4;i++) {
+        menu_apply_profile(&ui,i);
+        CHECK(!menu_custom(&ui) && ui.engine==2 && ui.profile==3 && ui.ui_overlay);
+        ui.fast_ui=!ui.fast_ui;
+        CHECK(menu_custom(&ui));
+        for(int j=99;j>=0;--j) menu_sample(reports+i,j+i*2);
+    }
+    CHECK(menu_cache_limit(3)==5 && menu_cache_limit(4)==0);
+    CHECK(menu_old_repeat(50,UINT32_MAX-100,true) && !menu_old_repeat(80,0,true));
+    CHECK(menu_p95(reports)==94 && menu_winner(reports,4)==0);
+    reports[1]=reports[0]; CHECK(menu_winner(reports,4)==-2);
+    reports[2].missing=1; CHECK(menu_winner(reports,4)==-1);
+    CHECK(lab_next_engine(LAB_SMOOTH,true,false)==-1);
+    CHECK(lab_index(&suite[4])<lab_index(&suite[1]));
+    lab_slot_t slots[LAB_SLOTS]={0};
+    for(int i=1;i<=20;i++) lab_remember(slots,1,i,2);
+    CHECK(!lab_lookup(slots,1,8) && lab_lookup(slots,1,9)==2);
+    lab_remember(slots,1,10,1);
+    CHECK(lab_lookup(slots,1,10)==1 && slots[0].game==10 && !lab_lookup(slots,2,10));
+    CHECK(lab_host_key("A-b")==lab_host_key("a-B"));
+    for(int k=0;k<2;k++) for(int top=0;top<2;top++) for(int scale=0;scale<3;scale++) {
+        int w=k?1080:1920,h=k?1920:1080;
+        for(int i=0;i<9;i++) {
+            lab_pad_t b=lab_pad(i,w,h,scale,top);
+            CHECK(b.x>=0 && b.y>=0 && b.x+b.size<=w && b.y+b.size<=h);
+            CHECK(lab_pad_hit(b.x+b.size/2,b.y+b.size/2,w,h,scale,top)==i);
+        }
+    }
+    puts("PASS 5 modes / benchmark scoring and cancellation / refresh limit / rates / percentiles / presets / pad");
+    return 0;
+}

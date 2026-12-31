@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#ifdef TARGET_WEBOS
+#include <unistd.h>
+#endif
 
 #include <ini.h>
 
@@ -62,6 +65,7 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     set_string(&config->decoder, "auto");
     config->audio_device = NULL;
     config->sops = true;
+    config->wol_keep_retrying = false;
     config->localaudio = false;
     config->fullscreen = true;
     if (!config->fullscreen) {
@@ -83,6 +87,48 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->hevc = true;
     config->av1 = false;
     config->stick_deadzone = 7;
+    config->lab.sweep_strength = 50;
+    config->lab.sweep_period = 750;
+    config->lab.test_seconds = 30;
+    config->lab.engine = 0;
+    config->lab.adaptive_rate = false;
+    config->lab.floor_mbps = 5;
+    config->lab.cap_mbps = 0;
+    config->lab.priority = 1;
+    config->lab.recovery = 1;
+    config->lab.watchdog = true;
+    config->lab.retry = 0;
+    config->lab.fallback = false;
+    config->lab.dashboard = true;
+    config->lab.graph = true;
+    config->lab.compare = true;
+    config->lab.hints = true;
+    config->lab.audio_queue = 0;
+    config->lab.touch = 0;
+    config->lab.gestures = true;
+    config->lab.pinch = false;
+    config->lab.pad_scale = 1;
+    config->lab.pad_alpha = 1;
+    config->lab.pad_top = false;
+    config->lab.menu_mode = 2;
+    config->lab.page_cache = 1;
+    config->lab.instant_dropdown = true;
+    config->lab.stall_recovery = true;
+    config->lab.no_scroll_anim = true;
+    config->lab.reduce_text = true;
+    config->lab.dynamic_poll = true;
+    config->lab.merge_updates = true;
+    config->lab.lightweight = true;
+    config->lab.ui_diagnostics = false;
+    config->lab.ui_overlay = false;
+    config->lab.sidebar = true;
+    config->lab.compact = false;
+    config->lab.recents = false;
+    config->lab.profile = 0;
+    config->lab.remember = 0;
+    config->lab.quick = true;
+    config->lab.queued_video = false;
+    config->lab.pin_stats = false;
     config->lab.fast_ui = true;
     config->lab.system = false;
     config->lab.history = false;
@@ -106,10 +152,23 @@ bool settings_save(app_settings_t *config) {
     if (config->ini_path == NULL) {
         return false;
     }
-    FILE *fp = fopen(config->ini_path, "w");
+#ifdef TARGET_WEBOS
+    // Keep the last readable configuration if a write fails or the app is suspended.
+    char pending[1024];
+    int n = snprintf(pending,sizeof(pending),"%s.XXXXXX",config->ini_path);
+    if (n <= 0 || (size_t)n >= sizeof(pending)) return false;
+    int fd = mkstemp(pending);
+    if (fd < 0) return false;
+    FILE *fp = fdopen(fd,"w");
     if (!fp) {
+        close(fd);
+        unlink(pending);
         return false;
     }
+#else
+    FILE *fp = fopen(config->ini_path, "w");
+    if (!fp) return false;
+#endif
     ini_write_string(fp, "language", config->language);
     ini_write_bool(fp, "fullscreen", config->fullscreen);
     ini_write_int(fp, "debug_level", config->debug_level);
@@ -124,6 +183,7 @@ bool settings_save(app_settings_t *config) {
 
     ini_write_section(fp, "host");
     ini_write_bool(fp, "sops", config->sops);
+    ini_write_bool(fp, "wol_keep_retrying", config->wol_keep_retrying);
     ini_write_bool(fp, "localaudio", config->localaudio);
     ini_write_bool(fp, "quitappafter", config->quitappafter);
     ini_write_bool(fp, "viewonly", config->viewonly);
@@ -144,6 +204,53 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "swap_abxy", config->swap_abxy);
     ini_write_int(fp, "stick_deadzone", config->stick_deadzone);
     ini_write_bool(fp, "syskey_capture", config->syskey_capture);
+    for (int i = 0; i < LAB_SLOTS && config->slots[i].host; ++i) {
+        const lab_slot_t *s = &config->slots[i];
+        fprintf(fp,"lab_slot%d=%u,%d,%d\n",i,s->host,s->game,s->profile);
+    }
+    ini_write_int(fp, "lab_sweep_strength", config->lab.sweep_strength);
+    ini_write_int(fp, "lab_sweep_period", config->lab.sweep_period);
+    ini_write_bool(fp, "lab_sweep_reverse", config->lab.sweep_reverse);
+    ini_write_int(fp, "lab_test_seconds", config->lab.test_seconds);
+    ini_write_int(fp, "lab_engine", config->lab.engine);
+    ini_write_bool(fp, "lab_adaptive_rate", config->lab.adaptive_rate);
+    ini_write_int(fp, "lab_floor_mbps", config->lab.floor_mbps);
+    ini_write_int(fp, "lab_cap_mbps", config->lab.cap_mbps);
+    ini_write_int(fp, "lab_priority", config->lab.priority);
+    ini_write_int(fp, "lab_recovery", config->lab.recovery);
+    ini_write_bool(fp, "lab_watchdog", config->lab.watchdog);
+    ini_write_int(fp, "lab_retry", config->lab.retry);
+    ini_write_bool(fp, "lab_fallback", config->lab.fallback);
+    ini_write_bool(fp, "lab_dashboard", config->lab.dashboard);
+    ini_write_bool(fp, "lab_graph", config->lab.graph);
+    ini_write_bool(fp, "lab_compare", config->lab.compare);
+    ini_write_bool(fp, "lab_hints", config->lab.hints);
+    ini_write_int(fp, "lab_audio_queue", config->lab.audio_queue);
+    ini_write_int(fp, "lab_touch", config->lab.touch);
+    ini_write_bool(fp, "lab_gestures", config->lab.gestures);
+    ini_write_bool(fp, "lab_pinch", config->lab.pinch);
+    ini_write_int(fp, "lab_pad_scale", config->lab.pad_scale);
+    ini_write_int(fp, "lab_pad_alpha", config->lab.pad_alpha);
+    ini_write_bool(fp, "lab_pad_top", config->lab.pad_top);
+    ini_write_int(fp, "lab_menu_mode", config->lab.menu_mode);
+    ini_write_int(fp, "lab_page_cache", config->lab.page_cache);
+    ini_write_bool(fp, "lab_instant_dropdown", config->lab.instant_dropdown);
+    ini_write_bool(fp, "lab_stall_recovery", config->lab.stall_recovery);
+    ini_write_bool(fp, "lab_no_scroll_anim", config->lab.no_scroll_anim);
+    ini_write_bool(fp, "lab_reduce_text", config->lab.reduce_text);
+    ini_write_bool(fp, "lab_dynamic_poll", config->lab.dynamic_poll);
+    ini_write_bool(fp, "lab_merge_updates", config->lab.merge_updates);
+    ini_write_bool(fp, "lab_lightweight", config->lab.lightweight);
+    ini_write_bool(fp, "lab_ui_diagnostics", config->lab.ui_diagnostics);
+    ini_write_bool(fp, "lab_ui_overlay", config->lab.ui_overlay);
+    ini_write_bool(fp, "lab_sidebar", config->lab.sidebar);
+    ini_write_bool(fp, "lab_compact", config->lab.compact);
+    ini_write_bool(fp, "lab_recents", config->lab.recents);
+    ini_write_int(fp, "lab_profile", config->lab.profile);
+    ini_write_int(fp, "lab_remember", config->lab.remember);
+    ini_write_bool(fp, "lab_quick", config->lab.quick);
+    ini_write_bool(fp, "lab_queued_video", config->lab.engine == 1);
+    ini_write_bool(fp, "lab_pin_stats", config->lab.pin_stats);
     ini_write_bool(fp, "lab_fast_ui", config->lab.fast_ui);
     ini_write_bool(fp, "lab_system", config->lab.system);
     ini_write_bool(fp, "lab_history", config->lab.history);
@@ -174,7 +281,15 @@ bool settings_save(app_settings_t *config) {
         ini_write_int(fp, "height", config->window_state.h);
     }
 
+#ifdef TARGET_WEBOS
+    bool complete = !ferror(fp) && fflush(fp)==0;
+    if (fclose(fp)!=0) complete=false;
+    if (complete && rename(pending,config->ini_path)==0) return true;
+    unlink(pending);
+    return false;
+#else
     return fclose(fp) == 0;
+#endif
 }
 
 void settings_clear(app_settings_t *config) {
@@ -299,6 +414,8 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         config->stream.audioConfiguration = parse_audio_config(value);
     } else if (INI_NAME_MATCH("sops")) {
         config->sops = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("wol_keep_retrying")) {
+        config->wol_keep_retrying = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("localaudio")) {
         config->localaudio = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("quitappafter")) {
@@ -337,6 +454,120 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         }
     } else if (INI_NAME_MATCH("swap_abxy")) {
         config->swap_abxy = INI_IS_TRUE(value);
+    } else if (strncmp(name, "lab_slot", 8) == 0) {
+        int i, game, profile;
+        unsigned host;
+        if (sscanf(name + 8, "%2d", &i) == 1 && i >= 0 && i < LAB_SLOTS &&
+            sscanf(value,"%u,%d,%d", &host, &game, &profile) == 3 &&
+            game >= 0 && profile >= 0 && profile <= 3)
+            config->slots[i] = (lab_slot_t){host,game,profile};
+    } else if (INI_NAME_MATCH("lab_sweep_strength")) {
+        int v=0;
+        set_int(&v,value);
+        config->lab.sweep_strength=(v==25 || v==75 || v==100) ? v : 50;
+    } else if (INI_NAME_MATCH("lab_sweep_period")) {
+        int v=0;
+        set_int(&v,value);
+        config->lab.sweep_period=(v==500 || v==1000 || v==1500) ? v : 750;
+    } else if (INI_NAME_MATCH("lab_sweep_reverse")) {
+        config->lab.sweep_reverse=INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_test_seconds")) {
+        int secs=0;
+        set_int(&secs,value);
+        config->lab.test_seconds=(secs==15 || secs==60 || secs==120) ? secs : 30;
+    } else if (INI_NAME_MATCH("lab_engine")) {
+        set_int(&config->lab.engine, value);
+        if (config->lab.engine < 0 || config->lab.engine > 4) config->lab.engine = 0;
+    } else if (INI_NAME_MATCH("lab_adaptive_rate")) {
+        config->lab.adaptive_rate = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_floor_mbps")) {
+        set_int(&config->lab.floor_mbps, value);
+        if (config->lab.floor_mbps < 0 || config->lab.floor_mbps > 10) config->lab.floor_mbps = 5;
+    } else if (INI_NAME_MATCH("lab_cap_mbps")) {
+        set_int(&config->lab.cap_mbps, value);
+        if (config->lab.cap_mbps < 0 || config->lab.cap_mbps > 60) config->lab.cap_mbps = 0;
+    } else if (INI_NAME_MATCH("lab_priority")) {
+        set_int(&config->lab.priority, value);
+        if (config->lab.priority < 0 || config->lab.priority > 2) config->lab.priority = 1;
+    } else if (INI_NAME_MATCH("lab_recovery")) {
+        set_int(&config->lab.recovery, value);
+        if (config->lab.recovery < 0 || config->lab.recovery > 2) config->lab.recovery = 1;
+    } else if (INI_NAME_MATCH("lab_watchdog")) {
+        config->lab.watchdog = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_retry")) {
+        set_int(&config->lab.retry, value);
+        if (config->lab.retry < 0 || config->lab.retry > 2) config->lab.retry = 0;
+    } else if (INI_NAME_MATCH("lab_fallback")) {
+        config->lab.fallback = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_dashboard")) {
+        config->lab.dashboard = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_graph")) {
+        config->lab.graph = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_compare")) {
+        config->lab.compare = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_hints")) {
+        config->lab.hints = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_audio_queue")) {
+        set_int(&config->lab.audio_queue, value);
+        if (config->lab.audio_queue < 0 || config->lab.audio_queue > 2) config->lab.audio_queue = 0;
+    } else if (INI_NAME_MATCH("lab_touch")) {
+        set_int(&config->lab.touch, value);
+        if (config->lab.touch < 0 || config->lab.touch > 3) config->lab.touch = 0;
+    } else if (INI_NAME_MATCH("lab_gestures")) {
+        config->lab.gestures = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_pinch")) {
+        config->lab.pinch = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_pad_scale")) {
+        set_int(&config->lab.pad_scale, value);
+        if (config->lab.pad_scale < 0 || config->lab.pad_scale > 2) config->lab.pad_scale = 1;
+    } else if (INI_NAME_MATCH("lab_pad_alpha")) {
+        set_int(&config->lab.pad_alpha, value);
+        if (config->lab.pad_alpha < 0 || config->lab.pad_alpha > 2) config->lab.pad_alpha = 1;
+    } else if (INI_NAME_MATCH("lab_pad_top")) {
+        config->lab.pad_top = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_menu_mode")) {
+        set_int(&config->lab.menu_mode, value);
+        if (config->lab.menu_mode < 0 || config->lab.menu_mode > 3) config->lab.menu_mode = 2;
+    } else if (INI_NAME_MATCH("lab_page_cache")) {
+        set_int(&config->lab.page_cache, value);
+        if (config->lab.page_cache < 0 || config->lab.page_cache > 3) config->lab.page_cache = 1;
+    } else if (INI_NAME_MATCH("lab_instant_dropdown")) {
+        config->lab.instant_dropdown = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_stall_recovery")) {
+        config->lab.stall_recovery = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_no_scroll_anim")) {
+        config->lab.no_scroll_anim = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_reduce_text")) {
+        config->lab.reduce_text = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_dynamic_poll")) {
+        config->lab.dynamic_poll = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_merge_updates")) {
+        config->lab.merge_updates = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_lightweight")) {
+        config->lab.lightweight = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_ui_diagnostics")) {
+        config->lab.ui_diagnostics = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_ui_overlay")) {
+        config->lab.ui_overlay = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_sidebar")) {
+        config->lab.sidebar = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_compact")) {
+        config->lab.compact = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_recents")) {
+        config->lab.recents = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_profile")) {
+        set_int(&config->lab.profile, value);
+        if (config->lab.profile < 0 || config->lab.profile > 4) config->lab.profile = 0;
+    } else if (INI_NAME_MATCH("lab_remember")) {
+        set_int(&config->lab.remember, value);
+        if (config->lab.remember < 0 || config->lab.remember > 2) config->lab.remember = 0;
+    } else if (INI_NAME_MATCH("lab_quick")) {
+        config->lab.quick = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_queued_video")) {
+        config->lab.queued_video = INI_IS_TRUE(value);
+        if (config->lab.queued_video && !config->lab.engine) config->lab.engine = 1;
+    } else if (INI_NAME_MATCH("lab_pin_stats")) {
+        config->lab.pin_stats = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_fast_ui")) {
         config->lab.fast_ui = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_idr_limit")) {

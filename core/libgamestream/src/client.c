@@ -482,6 +482,10 @@ int gs_applist(GS_CLIENT hnd, const SERVER_DATA *server, PAPP_LIST *list) {
     return ret;
 }
 
+void gs_limit_start(GS_CLIENT hnd, bool limited) {
+    hnd->limit_start=limited;
+}
+
 int gs_start_app(GS_CLIENT hnd, PSERVER_DATA server, STREAM_CONFIGURATION *config, int appId, bool is_gfe, bool sops,
                  bool localaudio, int gamepad_mask, const char* surround_params) {
     int ret = GS_OK;
@@ -575,13 +579,13 @@ int gs_start_app(GS_CLIENT hnd, PSERVER_DATA server, STREAM_CONFIGURATION *confi
         append_params_raw(url, sizeof(url), LiGetLaunchUrlQueryParameters());
     }
 
-    if ((ret = http_request(hnd->http, url, data)) == GS_OK) {
+    if ((ret = http_request_limited(hnd->http, url, data, hnd->limit_start ? 8000 : 0)) == GS_OK) {
         server->currentGame = appId;
     } else {
         goto cleanup;
     }
 
-    if ((ret = xml_status(data->memory, data->size) != GS_OK)) {
+    if ((ret = xml_status(data->memory, data->size)) != GS_OK) {
         goto cleanup;
     }
     if ((ret = xml_search_ex(data->memory, data->size, "gamesession", true, &result)) != GS_OK &&
@@ -610,6 +614,41 @@ int gs_start_app(GS_CLIENT hnd, PSERVER_DATA server, STREAM_CONFIGURATION *confi
 
     mbedtls_ctr_drbg_free(&ctr_drbg);
     return ret;
+}
+
+// Optional HTTPS extension used by compatible hosts. Probe only when explicitly enabled.
+// A timeout or unknown response switches the client to local recommendations.
+bool gs_lab_rate(GS_CLIENT hnd, const SERVER_DATA *server, int kbps) {
+    if (!hnd || !server || server->isGfe || kbps < 0 || kbps > 150000) return false;
+    char url[4096];
+    if (!kbps)
+        construct_url(hnd, url, sizeof(url), true, server->serverInfo.address, server_port(server, true),
+                      "api/abr/capabilities", NULL);
+    else
+        construct_url(hnd, url, sizeof(url), true, server->serverInfo.address, server_port(server, true),
+                      "bitrate", "bitrate=%d", kbps);
+    HTTP_DATA *data = http_data_alloc();
+    if (!data) return false;
+    bool ok = false;
+    if (http_request_limited(hnd->http, url, data, 1200) == GS_OK && data->memory &&
+        data->size && data->size < 4096) {
+        if (kbps) ok = xml_status(data->memory, data->size) == GS_OK;
+        else {
+            const char *s = data->memory;
+            s += strspn(s, " \r\n\t");
+            if (*s == '{' && (s = strstr(s, "\"supported\""))) {
+                s += 11;
+                s += strspn(s, " \r\n\t");
+                if (*s == ':') {
+                    s++;
+                    s += strspn(s, " \r\n\t");
+                    ok = !strncmp(s, "true", 4) && strchr(",} \r\n\t", s[4]) != NULL && s[4] != 0;
+                }
+            }
+        }
+    }
+    http_data_free(data);
+    return ok;
 }
 
 int gs_quit_app(GS_CLIENT hnd, PSERVER_DATA server) {

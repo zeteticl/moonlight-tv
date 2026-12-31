@@ -20,8 +20,7 @@ bool bus_pushevent(int which, void *data1, void *data2) {
     ev.user.code = which;
     ev.user.data1 = data1;
     ev.user.data2 = data2;
-    SDL_PushEvent(&ev);
-    return true;
+    return SDL_PushEvent(&ev) == 1;
 }
 
 bool app_bus_post(app_t *app, bus_actionfunc action, void *data) {

@@ -1,3 +1,6 @@
+#include "video/lab_delivery.h"
+#include "video/lab_log.h"
+#include <SDL_timer.h>
 #include "session_worker.h"
 #include "video/idr_retry.h"
 #include "session_priv.h"
@@ -12,6 +15,113 @@
 #include "stream/video/session_video.h"
 #include "app_session.h"
 #include "backend/pcmanager/worker/worker.h"
+
+static void close_player(session_t *session) {
+    SDL_LockMutex(session->mutex);
+    SS4S_Player *player = session->player;
+    session->player = NULL;
+    SDL_UnlockMutex(session->mutex);
+    if (player) SS4S_PlayerClose(player);
+}
+
+typedef enum { END_STOP, END_RETRY, END_ADVANCE } lab_end_t;
+static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
+    uint32_t last_sample = SDL_GetTicks(), last_change = last_sample;
+    uint64_t cpu = 0;
+    bool asked = false, probed = false;
+    SDL_AtomicSet(&s->last_video, (int)last_sample);
+    SDL_LockMutex(s->mutex);
+    while (!s->interrupted && !s->recover_pending) {
+        SDL_CondWaitTimeout(s->cond, s->mutex, 250);
+        if (s->interrupted || s->recover_pending || SDL_AtomicGet(&s->round_done)) break;
+        SDL_UnlockMutex(s->mutex);
+        uint32_t now = SDL_GetTicks();
+        if (s->lab.watchdog) {
+            uint32_t age = now - (uint32_t)SDL_AtomicGet(&s->last_video);
+            if (age < 2500 || age > INT32_MAX) asked = false;
+            else if (!asked) {
+                LiRequestIdrFrame();
+                asked = true;
+                commons_log_warn("Lab", "No accepted video for 2.5s. Requesting a keyframe.");
+            } else if (age >= 8000 && (s->lab.retry || s->lab.auto_test)) {
+                session_interrupt(s, false, STREAMING_INTERRUPT_WATCHDOG);
+            }
+        }
+        if (s->lab.system && now - last_sample >= 1000) {
+            int pct, rss, temp, mhz;
+            lab_read_system(&cpu, now - last_sample, &pct, &rss, &temp, &mhz);
+            SDL_AtomicSet(&s->cpu_pct,pct);
+            SDL_AtomicSet(&s->rss_kib,rss);
+            SDL_AtomicSet(&s->thermal,temp);
+            SDL_AtomicSet(&s->mhz,mhz);
+            last_sample = now;
+        }
+        if (s->lab.adaptive_rate && !s->config.view_only) {
+            if (!probed) {
+                probed = true;
+                SDL_AtomicSet(&s->abr_state, gs_lab_rate(client,s->server,0) ? 1 : -1);
+            } else if (SDL_AtomicGet(&s->abr_state) > 0 && now - last_change >= 2500) {
+                int next = SDL_AtomicGet(&s->desired_rate);
+                if (next != SDL_AtomicGet(&s->target_rate)) {
+                    if (gs_lab_rate(client,s->server,next)) {
+                        SDL_AtomicSet(&s->target_rate,next);
+                        SDL_AtomicSet(&s->abr_state,2);
+                    } else SDL_AtomicSet(&s->abr_state,-1);
+                    last_change = now;
+                }
+            }
+        }
+        SDL_LockMutex(s->mutex);
+    }
+    lab_end_t outcome = END_STOP;
+    if (!s->interrupted) {
+        if (s->recover_pending) outcome=END_RETRY;
+        else if (s->lab.auto_test && lab_next_engine(s->lab.engine,SDL_AtomicGet(&s->round_done),false)>=0)
+            outcome=END_ADVANCE;
+    }
+    s->recover_pending = false;
+    s->state = STREAMING_DISCONNECTING;
+    SDL_UnlockMutex(s->mutex);
+    return outcome;
+}
+
+static bool retry_after_pause(session_t *s, bool use_h264, bool advance) {
+    SDL_LockMutex(s->mutex);
+    if (!s->interrupted && (advance || s->attempts < s->lab.retry)) {
+        if (!advance) s->attempts++;
+        uint32_t delay = advance ? 1800u : 1500u * s->attempts;
+        uint32_t start = SDL_GetTicks();
+        while (!s->interrupted) {
+            uint32_t elapsed = SDL_GetTicks() - start;
+            if (elapsed >= delay) break;
+            SDL_CondWaitTimeout(s->cond,s->mutex,delay - elapsed);
+        }
+        if (!s->interrupted) {
+            if (advance) {
+                int next=lab_next_engine(s->lab.engine,SDL_AtomicGet(&s->round_done),false);
+                if (next<0) {
+                    SDL_UnlockMutex(s->mutex);
+                    return false;
+                }
+                s->lab.engine=next;
+                s->lab.queued_video=next!=LAB_DIRECT;
+            }
+            if (use_h264 && s->lab.fallback && (s->config.stream.supportedVideoFormats & VIDEO_FORMAT_H264)) {
+                s->config.stream.supportedVideoFormats = VIDEO_FORMAT_H264;
+                s->config.stream.colorSpace = COLORSPACE_REC_709;
+                s->server->serverInfo.serverCodecModeSupport = SCM_H264;
+            }
+            free((void *)s->server->serverInfo.rtspSessionUrl);
+            s->server->serverInfo.rtspSessionUrl = NULL;
+            s->state = STREAMING_CONNECTING;
+            SDL_UnlockMutex(s->mutex);
+            streaming_error(s, GS_OK, "");
+            return true;
+        }
+    }
+    SDL_UnlockMutex(s->mutex);
+    return false;
+}
 
 int session_worker(session_t *session) {
     app_t *app = session->app;
@@ -30,6 +140,11 @@ int session_worker(session_t *session) {
 
     commons_log_info("Session", "Launch app %d...", appId);
     GS_CLIENT client = app_gs_client_new(app);
+    if (!client) {
+        streaming_error(session,GS_BAD_CONF,"Could not read Moonlight client settings.");
+        session_set_state(session,STREAMING_ERROR);
+        goto thread_cleanup;
+    }
     const char *surround_params = NULL;
 #if TARGET_WEBOS
     if (session->config.stream.audioConfiguration == AUDIO_CONFIGURATION_51_SURROUND) {
@@ -37,9 +152,33 @@ int session_worker(session_t *session) {
         surround_params = "642014523";
     }
 #endif
+    const int mask = app_input_gamepads_mask(&app->input) |
+                     ((session->lab.touch==3 || session->lab.sweep_left || session->lab.sweep_right) &&
+                      !session->config.view_only ? 1 : 0);
+start_stream:
+    SDL_AtomicSet(&session->sample_start,0);
+    SDL_AtomicSet(&session->sweep_sent,0);
+    SDL_AtomicSet(&session->round_done,0);
+    SDL_LockMutex(session->mutex);
+    bool stop_now=session->interrupted;
+    SDL_UnlockMutex(session->mutex);
+    if (stop_now) goto thread_cleanup;
+    gs_limit_start(client, session->attempts || (session->lab.auto_test && session->lab.engine!=LAB_DIRECT));
+    SDL_AtomicSet(&session->target_rate,session->config.stream.bitrate);
+    SDL_AtomicSet(&session->desired_rate,session->config.stream.bitrate);
+    SDL_AtomicSet(&session->abr_state,0);
+    SDL_AtomicSet(&session->thermal,-1);
+    SDL_AtomicSet(&session->mhz,-1);
+    SDL_AtomicSet(&session->cpu_pct,-1);
+    SDL_AtomicSet(&session->rss_kib,-1);
     int ret = gs_start_app(client, server, &session->config.stream, appId, server->isGfe, session->config.sops,
-                           session->config.local_audio, app_input_gamepads_mask(&app->input), surround_params);
+                           session->config.local_audio, mask, surround_params);
+    SDL_LockMutex(session->mutex);
+    stop_now=session->interrupted;
+    SDL_UnlockMutex(session->mutex);
+    if (stop_now) goto thread_cleanup;
     if (ret != GS_OK) {
+        if (session->attempts && retry_after_pause(session, false, false)) goto start_stream;
         session_set_state(session, STREAMING_ERROR);
         const char *gs_error = NULL;
         gs_get_error(&gs_error);
@@ -59,6 +198,11 @@ int session_worker(session_t *session) {
 
     SDL_LockMutex(session->mutex);
     session->player = SS4S_PlayerOpen();
+    if (!session->player) {
+        SDL_UnlockMutex(session->mutex);
+        streaming_error(session, GS_WRONG_STATE, "Player unavailable.");
+        goto thread_cleanup;
+    }
     SS4S_PlayerSetVideoStatsEnabled(session->player, session->video_stats_enabled || session->lab.bench);
     SDL_UnlockMutex(session->mutex);
     SS4S_PlayerSetWaitAudioVideoReady(session->player, true);
@@ -68,10 +212,23 @@ int session_worker(session_t *session) {
 #ifdef ML_LAB_IDR
     ml_lab_limit(session->lab.idr_limit);
 #endif
+    // Keep the callback template immutable across A/B runs. Without DIRECT_SUBMIT
+    // common-c uses its own bounded queue, decoder thread and shutdown protocol.
+    DECODER_RENDERER_CALLBACKS video = ss4s_dec_callbacks;
+    video.capabilities = lab_video_capabilities(video.capabilities, session->lab.queued_video);
+    AUDIO_RENDERER_CALLBACKS audio = ss4s_aud_callbacks;
+    if (session->lab.audio_queue) audio.capabilities &= ~CAPABILITY_DIRECT_SUBMIT;
     int startResult = LiStartConnection(&server->serverInfo, &session->config.stream,
                                         session_connection_callbacks_prepare(session),
-                                        &ss4s_dec_callbacks, &ss4s_aud_callbacks, session, 0, session, 0);
+                                        &video, &audio, session, 0, session, 0);
     if (startResult != 0) {
+        bool decoder_error = startResult == CALLBACKS_SESSION_ERROR_VDEC_UNSUPPORTED ||
+                             startResult == CALLBACKS_SESSION_ERROR_VDEC_ERROR;
+        if ((decoder_error && session->lab.fallback) || session->attempts) {
+            session_connection_callbacks_reset(session);
+            close_player(session);
+            if (retry_after_pause(session, decoder_error, false)) goto start_stream;
+        }
         session_set_state(session, STREAMING_ERROR);
         switch (startResult) {
             case CALLBACKS_SESSION_ERROR_VDEC_UNSUPPORTED:
@@ -97,18 +254,26 @@ int session_worker(session_t *session) {
         commons_log_error("Session", "Failed to start connection: Limelight returned %d", startResult);
         goto thread_cleanup;
     }
-    session_set_state(session, STREAMING_STREAMING);
-    bus_pushevent(USER_STREAM_OPEN, NULL, NULL);
     SDL_LockMutex(session->mutex);
-    while (!session->interrupted) {
-        // Wait until interrupted
-        SDL_CondWait(session->cond, session->mutex);
-    }
+    stop_now=session->interrupted;
+    if (!stop_now) session->state=STREAMING_STREAMING;
     SDL_UnlockMutex(session->mutex);
+    if (stop_now) {
+        LiStopConnection();
+        goto thread_cleanup;
+    }
+    bus_pushevent(USER_STREAM_OPEN, NULL, NULL);
+    lab_end_t outcome = wait_for_end(session,client);
+    session_stop_sweep(session,false);
+    // Allow the common-c input thread to flush the final neutral report.
+    if (SDL_AtomicGet(&session->sweep_sent)) SDL_Delay(50);
     bus_pushevent(USER_STREAM_CLOSE, NULL, NULL);
-
-    session_set_state(session, STREAMING_DISCONNECTING);
     LiStopConnection();
+    if (outcome != END_STOP) {
+        session_connection_callbacks_reset(session);
+        close_player(session);
+        if (retry_after_pause(session, outcome==END_RETRY, outcome==END_ADVANCE)) goto start_stream;
+    }
 
     if (session->quitapp) {
         commons_log_info("Session", "Sending app quit request ...");
@@ -125,15 +290,8 @@ int session_worker(session_t *session) {
     session_set_state(session, STREAMING_NONE);
     thread_cleanup:
     session_connection_callbacks_reset(session);
-    // Detach under the lock so session_set_video_stats_enabled never touches a closing player
-    SDL_LockMutex(session->mutex);
-    SS4S_Player *player = session->player;
-    session->player = NULL;
-    SDL_UnlockMutex(session->mutex);
-    if (player != NULL) {
-        SS4S_PlayerClose(player);
-    }
-    gs_destroy(client);
+    close_player(session);
+    if (client) gs_destroy(client);
     bus_pushevent(USER_STREAM_FINISHED, NULL, NULL);
     app_bus_post(app, (bus_actionfunc) app_session_destroy, app);
     return 0;

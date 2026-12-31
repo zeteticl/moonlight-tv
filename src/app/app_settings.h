@@ -19,6 +19,7 @@
 #pragma once
 
 #include <Limelight.h>
+#include "lab_profiles.h"
 
 #include <stdbool.h>
 #include "ss4s/video.h"
@@ -36,18 +37,10 @@ enum {
 #define TOUCHPAD_SPEED_MAX 200
 #define TOUCHPAD_SPEED_DEFAULT 100
 
-typedef struct lab_options_t {
-    bool fast_ui;
-    bool idr_limit;
-    bool unique_frames;
-    bool resume;
-    bool bitrate;
-    bool bench;
-    bool history;
-    bool system;
-} lab_options_t;
+#include "lab_options.h"
 
 typedef struct app_settings_t {
+    lab_slot_t slots[LAB_SLOTS];
     lab_options_t lab;
     STREAM_CONFIGURATION stream;
     int debug_level;
@@ -56,6 +49,9 @@ typedef struct app_settings_t {
     char *audio_device;
     char *language;
     bool sops;
+    // After a Wake-on-LAN packet, keep polling the host until it answers instead of leaving the
+    // user to press Retry. See WAKE_RETRY_TIMEOUT_MS in apps.controller.c for how long.
+    bool wol_keep_retrying;
     bool localaudio;
     bool fullscreen;
     window_state_t window_state;

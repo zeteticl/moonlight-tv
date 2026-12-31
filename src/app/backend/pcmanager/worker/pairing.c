@@ -9,12 +9,15 @@
 
 int worker_pairing(worker_context_t *context) {
     pcmanager_t *manager = context->manager;
+    pcmanager_lock(manager);
     const pclist_t *node = pcmanager_node(manager, &context->uuid);
-    if (node == NULL) {
+    if (!node || !node->server) {
+        pcmanager_unlock(manager);
         return ENOENT;
     }
-    GS_CLIENT client = app_gs_client_new(context->app);
     PSERVER_DATA server = serverdata_clone(node->server);
+    pcmanager_unlock(manager);
+    GS_CLIENT client = app_gs_client_new(context->app);
     gs_set_timeout(client, 60);
     gs_set_device_name(client, app_gs_device_name(context->app));
     int ret = gs_pair(client, server, context->arg1);

@@ -10,11 +10,11 @@
 static session_t *current_session = NULL;
 
 static void connection_terminated(int errorCode) {
+    if (!current_session) return;
     if (errorCode == ML_ERROR_GRACEFUL_TERMINATION) {
         session_interrupt(current_session, false, STREAMING_INTERRUPT_HOST);
     } else {
         commons_log_error("Session", "Connection terminated, errorCode = 0x%x", errorCode);
-        streaming_error(current_session, 0, "Connection terminated, errorCode = 0x%x", errorCode);
         session_interrupt(current_session, false, STREAMING_INTERRUPT_NETWORK);
     }
 }
@@ -27,18 +27,27 @@ static void connection_log_message(const char *format, ...) {
 }
 
 static void connection_status_update(int status) {
+    if (!current_session) return;
     switch (status) {
         case CONN_STATUS_OKAY:
             commons_log_info("Session", "Connection is okay");
-            streaming_notice_show(NULL);
+            SDL_AtomicSet(&current_session->notice_pending, 1);
             break;
         case CONN_STATUS_POOR:
             commons_log_warn("Session", "Connection is poor");
-            streaming_notice_show(locstr("Unstable connection."));
+            SDL_AtomicSet(&current_session->notice_pending, 2);
             break;
         default:
             break;
     }
+}
+
+// LVGL runs on the main thread. Coalesce rapid changes and never let an
+// expired session clear or overwrite the next session's warning.
+void session_update_connection_notice(session_t *session) {
+    if (!SDL_AtomicGet(&session->notice_pending)) return;
+    int state = SDL_AtomicSet(&session->notice_pending, 0);
+    streaming_notice_show(state == 2 ? locstr("Unstable connection. Check stream stats.") : NULL);
 }
 
 static void connection_stage_failed(int stage, int errorCode) {

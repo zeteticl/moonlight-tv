@@ -4,6 +4,21 @@
 #include "draw/sdl/lv_draw_sdl.h"
 
 ui_timing_t menu_timing;
+static lv_disp_drv_t *pending_frame;
+static bool batching, measure_frame;
+
+void lv_app_batch_begin(bool enable, bool measure) {
+    batching=enable;
+    measure_frame=measure;
+}
+
+void lv_app_batch_end(void) {
+    batching=false;
+    lv_disp_drv_t *driver=pending_frame;
+    pending_frame=NULL;
+    if (driver) lv_app_redraw_now(driver);
+    measure_frame=false;
+}
 
 static void lv_sdl_drv_fb_flush(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_t *src);
 
@@ -35,6 +50,7 @@ lv_disp_drv_t *lv_app_disp_drv_create(SDL_Window *window, int dpi) {
 }
 
 void lv_app_disp_drv_deinit(lv_disp_drv_t *driver) {
+    if (pending_frame==driver) pending_frame=NULL;
     menu_timing = (ui_timing_t){0};
     SDL_DestroyTexture(driver->draw_buf->buf1);
     lv_mem_free(driver->draw_buf);
@@ -73,6 +89,14 @@ void lv_app_redraw_now(lv_disp_drv_t *disp_drv) {
     lv_draw_sdl_drv_param_t *param = disp_drv->user_data;
     SDL_Renderer *renderer = param->renderer;
     SDL_Texture *texture = disp_drv->draw_buf->buf1;
+    // The retained screen texture already contains every updated region.
+    // Present its final contents once after this batch of LVGL callbacks.
+    if (batching) {
+        if (pending_frame) menu_timing.frames++;
+        pending_frame=disp_drv;
+        return;
+    }
+    uint64_t start=measure_frame ? SDL_GetPerformanceCounter() : 0;
     SDL_SetRenderTarget(renderer, NULL);
     if (!ui_render_background()) {
         bool has_renderer = false;
@@ -86,8 +110,16 @@ void lv_app_redraw_now(lv_disp_drv_t *disp_drv) {
     }
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
+    uint64_t copied=measure_frame ? SDL_GetPerformanceCounter() : 0;
     SDL_RenderPresent(renderer);
-    if (menu_timing.pending) ui_timing_present(&menu_timing, SDL_GetTicks());
+    if (measure_frame) {
+        uint64_t done=SDL_GetPerformanceCounter(), hz=SDL_GetPerformanceFrequency();
+        menu_timing.copy_us=(uint32_t)((copied-start)*1000000ULL/hz);
+        menu_timing.present_us=(uint32_t)((done-copied)*1000000ULL/hz);
+    }
+    uint32_t now=SDL_GetTicks();
+    ui_trial_frame(&menu_timing,now);
+    if (menu_timing.pending) ui_timing_present(&menu_timing, now);
     SDL_SetRenderTarget(renderer, texture);
 }
 

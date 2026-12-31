@@ -24,6 +24,8 @@ PSERVER_DATA serverdata_clone(const SERVER_DATA *src) {
     server->gpuType = strdup_nullable(src->gpuType);
     server->extPort = src->extPort;
     server->httpsPort = src->httpsPort;
+    server->isGfe = src->isGfe;
+    server->serverInfo.serverCodecModeSupport = src->serverInfo.serverCodecModeSupport;
     server->paired = src->paired;
     server->supports4K = src->supports4K;
     server->supportsHdr = src->supportsHdr;

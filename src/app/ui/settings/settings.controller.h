@@ -4,6 +4,9 @@
 #include <stdint.h>
 
 #include <lvgl.h>
+#include "lvgl/menu_schedule.h"
+#include "menu_pages.h"
+#include "lvgl/menu_runtime.h"
 
 #include "app.h"
 
@@ -30,9 +33,18 @@ typedef struct {
     lv_obj_t *tabview;
     lv_group_t **tab_groups;
 
-    lv_obj_t *close_btn;
+    lv_obj_t *close_btn, *header_title;
+    lv_timer_t *overlay_timer;
+    struct menu_benchmark *benchmark;
+    bool trial_key;
 
+    menu_pages_t pages;
+    bool invalidate_pages, dropdown_esc;
     lv_obj_t *active_dropdown;
+    lv_obj_t *selected_entry;
+    menu_navigation_t navigation;
+    lv_timer_t *preview;
+    const lv_fragment_class_t *pending_pane;
 
     os_info_t os_info;
     bool needs_restart;
@@ -46,7 +58,14 @@ typedef struct {
 lv_obj_t *settings_win_create(lv_fragment_t *self, lv_obj_t *parent);
 
 extern const lv_fragment_class_t settings_controller_cls;
+extern const lv_fragment_class_t settings_pane_auto_test_cls;
+extern const lv_fragment_class_t settings_pane_engines_cls;
+extern const lv_fragment_class_t settings_pane_recover_cls;
+extern const lv_fragment_class_t settings_pane_monitor_cls;
+extern const lv_fragment_class_t settings_pane_touch_cls;
+extern const lv_fragment_class_t settings_pane_layout_cls;
 extern const lv_fragment_class_t settings_pane_lab_cls;
+extern const lv_fragment_class_t settings_pane_performance_cls;
 bool settings_lab_move(lv_fragment_t *pane, lv_obj_t *target, uint32_t key);
 extern const lv_fragment_class_t settings_pane_basic_cls;
 extern const lv_fragment_class_t settings_pane_host_cls;
@@ -54,3 +73,5 @@ extern const lv_fragment_class_t settings_pane_input_cls;
 extern const lv_fragment_class_t settings_pane_audio_cls;
 extern const lv_fragment_class_t settings_pane_video_cls;
 extern const lv_fragment_class_t settings_pane_about_cls;
+void menu_benchmark_start(settings_controller_t *c, int test);
+void menu_benchmark_destroy(settings_controller_t *c);

@@ -21,4 +21,5 @@ struct GS_CLIENT_T {
     /** URL-encoded device name sent when pairing */
     char device_name[DEVICE_NAME_MAX_BYTES * 3 + 1];
     HTTP *http;
+    int limit_start;
 };

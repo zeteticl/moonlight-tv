@@ -27,3 +27,6 @@ add_recovery_replay(test_recovery_limited "${limited_source}" 1)
 
 add_recovery_replay(test_recovery_switched_off "${limited_source}" 0)
 target_compile_definitions(test_recovery_switched_off PRIVATE RUNTIME_OFF=1)
+
+add_recovery_replay(test_recovery_queued "${limited_source}" 1)
+target_compile_definitions(test_recovery_queued PRIVATE QUEUED_TEST=1)

@@ -175,8 +175,11 @@ static void launcher_view_init(lv_fragment_t *self, lv_obj_t *view) {
     for (const pclist_t *cur = pcmanager_servers(pcmanager); cur != NULL; cur = cur->next) {
         if (cur->selected) {
             select_pc(fragment, &cur->id, true);
+            // Restore the selected PC without taking focus from the sidebar.
+            // Explicit game launches still open the requested detail pane.
             if (fragment->first_created) {
-                fragment->detail_opened = true;
+                fragment->detail_opened = fragment->def_app_requested && fragment->launch_params &&
+                                          fragment->launch_params->default_app_id > 0;
             }
             continue;
         }
@@ -424,7 +427,7 @@ static void cb_nav_key(lv_event_t *event) {
 static void set_detail_opened(launcher_fragment_t *controller, bool opened) {
     bool key = app_ui_get_input_mode(&controller->global->ui.input) & UI_INPUT_MODE_BUTTON_FLAG;
     // A moving detail pane invalidates nearly the entire launcher every frame.
-    bool animate = !app_configuration->lab.fast_ui;
+    bool animate = !app_configuration->lab.no_scroll_anim;
     if (controller->pane_initialized && controller->detail_animated != animate) {
         if (animate) {
             lv_obj_set_style_transition(controller->detail, &controller->tr_nav, 0);

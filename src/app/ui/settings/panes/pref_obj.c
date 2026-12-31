@@ -3,6 +3,38 @@
 //
 
 #include "pref_obj.h"
+#include <string.h>
+
+// LVGL reallocates and invalidates on every add_option. Populate the common
+// short lists in one pass. Longer names and arbitrary lists still use the
+// original unbounded API, without truncating display names or changing IDs.
+typedef struct {
+    char text[384];
+    size_t used;
+    bool incremental;
+} pref_options_t;
+
+static void options_add(pref_options_t *o, lv_obj_t *dropdown, const char *name) {
+    size_t chars = strlen(name);
+    if (!o->incremental && chars && chars + 2 <= sizeof(o->text) - o->used) {
+        if (o->used) o->text[o->used++] = '\n';
+        memcpy(o->text + o->used, name, chars + 1);
+        o->used += chars;
+        return;
+    }
+    if (!o->incremental) {
+        if (o->used) lv_dropdown_set_options(dropdown, o->text);
+        else lv_dropdown_clear_options(dropdown);
+        o->incremental = true;
+    }
+    lv_dropdown_add_option(dropdown, name, LV_DROPDOWN_POS_LAST);
+}
+
+static void options_finish(const pref_options_t *o, lv_obj_t *dropdown) {
+    if (o->incremental) return;
+    if (o->used) lv_dropdown_set_options(dropdown, o->text);
+    else lv_dropdown_clear_options(dropdown);
+}
 
 typedef union pref_attrs_t {
     struct {
@@ -98,11 +130,11 @@ lv_obj_t *pref_checkbox(lv_obj_t *parent, const char *title, bool *value, bool r
 lv_obj_t *pref_dropdown_int(lv_obj_t *parent, const pref_dropdown_int_entry_t *entries, size_t num_entries,
                             int *value, bool(*write_predicate)(int)) {
     lv_obj_t *dropdown = lv_dropdown_create(parent);
-    lv_dropdown_clear_options(dropdown);
+    pref_options_t options = {0};
     int match_index = -1, fallback_index = -1;
     for (int i = 0; i < num_entries; ++i) {
         pref_dropdown_int_entry_t entry = entries[i];
-        lv_dropdown_add_option(dropdown, entry.name, LV_DROPDOWN_POS_LAST);
+        options_add(&options, dropdown, entry.name);
         if (fallback_index < 0 && entry.fallback) {
             fallback_index = i;
         }
@@ -110,6 +142,7 @@ lv_obj_t *pref_dropdown_int(lv_obj_t *parent, const pref_dropdown_int_entry_t *e
             match_index = i;
         }
     }
+    options_finish(&options, dropdown);
     if (match_index >= 0) {
         lv_dropdown_set_selected(dropdown, match_index);
     } else if (fallback_index >= 0) {
@@ -131,11 +164,11 @@ lv_obj_t *pref_dropdown_int(lv_obj_t *parent, const pref_dropdown_int_entry_t *e
 lv_obj_t *pref_dropdown_int_pair(lv_obj_t *parent, const pref_dropdown_int_pair_entry_t *entries, size_t num_entries,
                                  int *value_a, int *value_b, pref_int_pair_write_predicate write_predicate) {
     lv_obj_t *dropdown = lv_dropdown_create(parent);
-    lv_dropdown_clear_options(dropdown);
+    pref_options_t options = {0};
     int match_index = -1, fallback_index = -1;
     for (int i = 0; i < num_entries; ++i) {
         pref_dropdown_int_pair_entry_t entry = entries[i];
-        lv_dropdown_add_option(dropdown, entry.name, LV_DROPDOWN_POS_LAST);
+        options_add(&options, dropdown, entry.name);
         if (fallback_index < 0 && entry.fallback) {
             fallback_index = i;
         }
@@ -143,6 +176,7 @@ lv_obj_t *pref_dropdown_int_pair(lv_obj_t *parent, const pref_dropdown_int_pair_
             match_index = i;
         }
     }
+    options_finish(&options, dropdown);
     if (match_index >= 0) {
         lv_dropdown_set_selected(dropdown, match_index);
     } else if (fallback_index >= 0) {
@@ -165,11 +199,11 @@ lv_obj_t *pref_dropdown_int_pair(lv_obj_t *parent, const pref_dropdown_int_pair_
 lv_obj_t *pref_dropdown_string(lv_obj_t *parent, const pref_dropdown_string_entry_t *entries, size_t num_entries,
                                char **value) {
     lv_obj_t *dropdown = lv_dropdown_create(parent);
-    lv_dropdown_clear_options(dropdown);
+    pref_options_t options = {0};
     int match_index = -1, fallback_index = -1;
     for (int i = 0; i < num_entries; ++i) {
         pref_dropdown_string_entry_t entry = entries[i];
-        lv_dropdown_add_option(dropdown, entry.name, LV_DROPDOWN_POS_LAST);
+        options_add(&options, dropdown, entry.name);
         if (fallback_index < 0 && entry.fallback) {
             fallback_index = i;
         }
@@ -177,6 +211,7 @@ lv_obj_t *pref_dropdown_string(lv_obj_t *parent, const pref_dropdown_string_entr
             match_index = i;
         }
     }
+    options_finish(&options, dropdown);
     if (match_index >= 0) {
         lv_dropdown_set_selected(dropdown, match_index);
     } else if (fallback_index >= 0) {
@@ -224,7 +259,7 @@ lv_obj_t *pref_desc_label(lv_obj_t *parent, const char *title, bool focusable) {
         label = lv_label_create(parent);
     }
     lv_obj_set_width(label, LV_PCT(100));
-    lv_obj_add_flag(label, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    // The settings controller chooses animated or immediate focus scrolling.
     lv_obj_set_style_pad_left(label, LV_DPX(30), 0);
     lv_obj_set_style_text_font(label, lv_theme_get_font_small(parent), 0);
     lv_obj_set_style_outline_opa(label, LV_OPA_50, LV_STATE_FOCUS_KEY);

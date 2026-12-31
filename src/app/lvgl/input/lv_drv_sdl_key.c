@@ -7,6 +7,7 @@
 
 #include "util/user_event.h"
 #include "lv_drv_sdl_key.h"
+#include "lvgl/menu_options.h"
 #include "lvgl/lv_disp_drv_app.h"
 #include "stream/session_events.h"
 
@@ -66,7 +67,14 @@ static void sdl_input_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
      * on release, so the next deliberate press behaves normally. */
     if (state->last_read_tick != 0 && state->state == LV_INDEV_STATE_PRESSED &&
         input->key.indev != NULL && lv_tick_elaps(state->last_read_tick) >= KEY_STALL_THRESHOLD_MS) {
-        lv_indev_wait_release(input->key.indev);
+        bool direction = state->key==LV_KEY_UP || state->key==LV_KEY_DOWN ||
+                         state->key==LV_KEY_LEFT || state->key==LV_KEY_RIGHT;
+        if (!app->session) menu_timing.stalls++;
+        // A deliberate arrow hold may continue after a stall. Never replay a
+        // burst or synthesize Enter / Back. Real releases are always consumed.
+        if (!app->session && app->settings.lab.stall_recovery && direction)
+            lv_indev_reset_long_press(input->key.indev);
+        else lv_indev_wait_release(input->key.indev);
     }
     state->last_read_tick = lv_tick_get();
     if (state->text_remain > 0) {
@@ -84,6 +92,16 @@ static void sdl_input_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
         }
     } else if (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_KEYDOWN, SDL_KEYUP) > 0) {
 #if TARGET_WEBOS
+        if (!app->session && app->settings.lab.stall_recovery &&
+            e.type==SDL_KEYDOWN && menu_old_repeat(SDL_GetTicks(),e.key.timestamp,e.key.repeat) &&
+            (e.key.keysym.sym==SDLK_UP || e.key.keysym.sym==SDLK_DOWN ||
+             e.key.keysym.sym==SDLK_LEFT || e.key.keysym.sym==SDLK_RIGHT)) {
+            menu_timing.discarded++;
+            data->key=state->key;
+            data->state=state->state;
+            data->continue_reading=true;
+            return;
+        }
         webos_key_input_mode(input, &e.key);
 #endif
         if (app->session != NULL && session_handle_input_event(app->session, &e)) {
@@ -267,6 +285,10 @@ static bool read_webos_key(app_ui_input_t *input, const SDL_KeyboardEvent *event
 }
 
 static void webos_key_input_mode(app_ui_input_t *input, const SDL_KeyboardEvent *event) {
+    if (!input->ui->app->session && event->type==SDL_KEYDOWN &&
+        (event->keysym.sym==SDLK_RETURN || event->keysym.sym==SDLK_KP_ENTER ||
+         event->keysym.sym==SDLK_ESCAPE || event->keysym.scancode==SDL_SCANCODE_WEBOS_BACK))
+        ui_timing_start(&menu_timing,event->timestamp);
     switch (event->keysym.sym) {
         case SDLK_UP:
         case SDLK_DOWN:

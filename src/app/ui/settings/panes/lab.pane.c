@@ -1,23 +1,19 @@
 #include "app.h"
+#include <string.h>
 #include "ui/settings/settings.controller.h"
 #include "util/i18n.h"
 #include "lab_content.h"
 #include "lvgl/lv_disp_drv_app.h"
 
 static void fast_menu_stats(lv_event_t *e) {
-    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
-        menu_timing = (ui_timing_t){0};
-        return;
-    }
-    if (!menu_timing.count) return;
-    lab_grid_t *grid = lv_event_get_user_data(e);
-    if (!grid->description) return;
-    unsigned peak, mean = ui_timing_average(&menu_timing, &peak);
-    char detail[360];
-    SDL_snprintf(detail, sizeof(detail), "%s  %s  %u / %u ms  (n=%u)",
-                 locstr("Reduce animations. Reopen Settings after switching."),
-                 locstr("Input to frame, mean / max"), mean, peak, menu_timing.count);
-    lv_label_set_text(grid->description, detail);
+    lab_grid_t *g=lv_event_get_user_data(e);
+    if (!g->timing || !menu_timing.count) return;
+    unsigned peak, mean=ui_timing_average(&menu_timing,&peak);
+    char text[120];
+    SDL_snprintf(text,sizeof(text),"UI avg / P95 / max    %u / %u / %u ms    (%u samples)",
+                 mean,ui_timing_p95(&menu_timing),peak,menu_timing.count);
+    if (!menu_current()->reduce_text || strcmp(lv_label_get_text(g->timing),text)!=0)
+        lv_label_set_text(g->timing,text);
 }
 
 typedef struct {
@@ -27,15 +23,15 @@ typedef struct {
 
 static lv_obj_t *create_lab(lv_fragment_t *self, lv_obj_t *container) {
     lab_grid_t *g = &((lab_pane_t *)self)->grid;
-    lab_options_t *lab = &app_configuration->lab;
+    lab_options_t *lab = menu_current();
     lv_obj_t *view = lv_obj_create(container);
     lv_obj_add_flag(view, LV_OBJ_FLAG_EVENT_BUBBLE);
     bool *values[LAB_COUNT] = {
         &lab->idr_limit, &lab->resume, &lab->unique_frames, &lab->bitrate,
         &lab->fast_ui, &lab->bench, &lab->history, &lab->system};
     lab_content(g, view, values);
-    lv_obj_add_event_cb(g->tiles[4].button, fast_menu_stats, LV_EVENT_FOCUSED, g);
-    lv_obj_add_event_cb(g->tiles[4].button, fast_menu_stats, LV_EVENT_CLICKED, g);
+    for (int i=0;i<LAB_COUNT;i++)
+        lv_obj_add_event_cb(g->tiles[i].button,fast_menu_stats,LV_EVENT_FOCUSED,g);
     return view;
 }
 

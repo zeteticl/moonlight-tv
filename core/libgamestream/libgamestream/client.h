@@ -67,6 +67,7 @@ void gs_set_device_name(GS_CLIENT hnd, const char *name);
 
 int gs_get_status(GS_CLIENT hnd, PSERVER_DATA server, const char *address, uint16_t port, bool unsupported);
 
+void gs_limit_start(GS_CLIENT hnd, bool limited);
 int gs_start_app(GS_CLIENT hnd, PSERVER_DATA server, PSTREAM_CONFIGURATION config, int appId, bool is_gfe, bool sops,
                  bool localaudio, int gamepad_mask, const char *surround_params);
 
@@ -76,6 +77,7 @@ int gs_unpair(GS_CLIENT hnd, PSERVER_DATA server);
 
 int gs_pair(GS_CLIENT hnd, PSERVER_DATA server, const char *pin);
 
+bool gs_lab_rate(GS_CLIENT hnd, const SERVER_DATA *server, int kbps);
 int gs_quit_app(GS_CLIENT hnd, PSERVER_DATA server);
 
 int gs_download_cover(GS_CLIENT hnd, const SERVER_DATA *server, int appId, const char *path);

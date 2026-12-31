@@ -32,7 +32,7 @@ typedef struct {
     apploader_cb_t apploader_cb;
 
     apploader_list_t *apploader_apps;
-    const char *apploader_error;
+    char *apploader_error;
 
     lv_obj_t *applist, *appload, *apperror;
     lv_obj_t *errortitle, *errorhint, *errordetail;
@@ -40,6 +40,12 @@ typedef struct {
     const char *action_text[3];
 
     lv_obj_t *quit_progress;
+
+    // Set while auto-retrying after Wake-on-LAN: the timer polls the host until it answers or
+    // wake_retry_deadline passes. Both are cleared together by wake_retry_stop().
+    lv_timer_t *wake_retry_timer;
+    uint32_t wake_retry_deadline;
+    uintptr_t wake_request, wake_poll;
 
     appitem_styles_t appitem_style;
     int col_count;
@@ -49,6 +55,7 @@ typedef struct {
 
 typedef struct {
     int app_id;
+    lv_coord_t cover_width, cover_height;
     apps_fragment_t *controller;
     const appitem_styles_t *styles;
     lv_obj_t *play_indicator;

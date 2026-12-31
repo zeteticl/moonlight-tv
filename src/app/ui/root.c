@@ -7,6 +7,8 @@
 #include "draw/sdl/lv_draw_sdl_utils.h"
 
 #include "stream/session.h"
+#include "stream/video/session_video.h"
+#include "streaming/lab_results.h"
 #include "stream/input/session_input.h"
 
 #include "streaming/streaming.controller.h"
@@ -45,6 +47,7 @@ typedef struct render_frame_req_t {
 SDL_Window *app_ui_create_window(app_ui_t *ui);
 
 static void session_error();
+static void lab_show_results(void *unused);
 
 static void session_error_dialog_cb(lv_event_t *event);
 
@@ -195,6 +198,7 @@ bool ui_dispatch_userevent(app_t *app, int which, void *data1, void *data2) {
                 return true;
             }
             case USER_STREAM_FINISHED: {
+                if (!streaming_errno) lv_async_call(lab_show_results,NULL);
                 if (streaming_errno != 0) {
                     session_error();
                     break;
@@ -343,6 +347,37 @@ static SDL_AssertState app_assertion_handler_ui(const SDL_AssertData *data, void
     app_fatal_error("Assertion failure", "at %s\n(%s:%d): '%s'", data->function, data->filename, data->linenum,
                     data->condition);
     return SDL_ASSERTION_ALWAYS_IGNORE;
+}
+
+static void lab_result_clicked(lv_event_t *event) {
+    lv_obj_t *dialog=lv_event_get_current_target(event);
+    int mode=(int)(intptr_t)lv_event_get_user_data(event);
+    if (lv_msgbox_get_active_btn(dialog)==1 && mode==-2) {
+        app_configuration->lab.sweep_left=false;
+        app_configuration->lab.sweep_right=false;
+        app_configuration->lab.auto_test=true;
+    } else if (lv_msgbox_get_active_btn(dialog)==1 && mode>=0 && mode<LAB_MODE_COUNT) {
+        app_configuration->lab.engine=mode;
+        app_configuration->lab.profile=0;
+        if (!settings_save(app_configuration)) {
+            static const char *buttons[]={"OK",""};
+            lv_obj_t *error=lv_msgbox_create_i18n(NULL,"Mode selected for this session",
+                      "The TV could not save this choice. Check the available storage.",buttons,false);
+            lv_obj_add_event_cb(error,session_error_dialog_cb,LV_EVENT_VALUE_CHANGED,NULL);
+            lv_obj_center(error);
+        }
+    }
+    lv_msgbox_close_async(dialog);
+}
+
+static void lab_show_results(void *unused) {
+    (void)unused;
+    lab_result_t runs[LAB_MODE_COUNT];
+    int best=lab_test_completed(runs);
+    if (best<0) return;
+    lv_obj_t *dialog=lab_result_page(runs,best);
+    if (lab_validity(runs)!=LAB_VALID) best=-2;
+    lv_obj_add_event_cb(dialog,lab_result_clicked,LV_EVENT_VALUE_CHANGED,(void *)(intptr_t)best);
 }
 
 static void session_error() {
