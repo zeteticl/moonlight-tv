@@ -4,12 +4,20 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.8.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.8.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.8.1 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.8.1 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Optimize
+
+Select **Settings > Stream > Optimize** and reconnect. High quality targets 1080p at 60 FPS and 20 Mbps with H.265 when available. The target respects decoder limits. Custom picture values and pairing stay intact.
+
+This selects C Low Delay, Matched bitrate, 60 FPS guard, early recovery and catch-up. It turns off Auto Engine, Auto Test, stick sweeps, adaptive bitrate and detailed stream logging. To choose a different engine, turn off Use recommended connection in Moonlight Lab > Engines.
+
+Rust now requests a keyframe after 500 ms even if no initial request was sent. A silent host may still fail to deliver video.
 
 ## Dual Core 3.8.0
 
@@ -284,13 +292,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.8.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.8.1_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.8.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.8.1_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

@@ -494,6 +494,7 @@ async fn run(
     };
     let result = AssertUnwindSafe(async {
         ready.send(0).map_err(|_| -305)?;
+        let waiting_since = Instant::now();
         let mut last_idr = None;
         let mut stats = Instant::now();
         let mut generation = GENERATION.load(Acquire);
@@ -535,7 +536,10 @@ async fn run(
                    }
                    stats=Instant::now();
                  }
-                 if waiting && last_idr.is_some_and(|t|t.elapsed()>Duration::from_millis(500)){ml_rs_idr();}
+                 // A silent start has no preceding IDR request to time a retry from.
+                 if waiting && last_idr.unwrap_or(waiting_since).elapsed() >= Duration::from_millis(500) {
+                     ml_rs_idr();
+                 }
               }
               cmd=input.recv()=>{
                  let Some(cmd)=cmd else {break;};

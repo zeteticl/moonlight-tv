@@ -14,6 +14,7 @@ typedef struct {
     lv_fragment_t base;
     settings_controller_t *parent;
 
+    lv_obj_t *picker, *optimization;
     lv_obj_t *summary, *hint, *quality, *resolution, *fps;
     lv_obj_t *res_warning;
     lv_obj_t *bitrate_label;
@@ -64,7 +65,7 @@ static void update_stream(basic_pane_t *pane) {
         if (lab->adaptive_rate && lab->cap_mbps && lab->cap_mbps * 1000 < target.kbps)
             target.kbps = lab->cap_mbps * 1000;
         const char *codec = p->hevc && (cap.codecs & SS4S_VIDEO_H265) ? "H.265" : "H.264";
-        lv_label_set_text_fmt(pane->summary, "Quality  %dp%d     Codec  %s     Bitrate  %d %s",
+        lv_label_set_text_fmt(pane->summary, "Target    %dp  /  %d FPS     %s     %d %s",
                               target.height, target.fps, codec, target.kbps % 1000 ? target.kbps : target.kbps / 1000,
                               target.kbps % 1000 ? "kbps" : "Mbps");
         lv_label_set_text_static(pane->hint, target.kbps != p->kbps || target.height != p->height || target.fps != p->fps
@@ -86,8 +87,34 @@ static void update_stream(basic_pane_t *pane) {
     }
 }
 
+static const char optimize_hint[] =
+    "High quality with C Low Delay and early recovery. Disables Auto Test, Auto Engine, adaptive bitrate and stream logs.";
+
+static void optimize_stream(lv_event_t *e) {
+    basic_pane_t *pane = lv_event_get_user_data(e);
+    lab_options_t *lab = &app_configuration->lab;
+    lab->auto_test = lab->sweep_left = lab->sweep_right = false;
+    lab->auto_engine = lab->adaptive_rate = false;
+    lab->trace = lab->history = lab->bench = lab->rust_diagnostics = false;
+    lab->host_timing = lab->fec_advice = lab->system = false;
+    lab->catchup = lab->idr_limit = lab->resume = lab->unique_frames = true;
+    lab->fec_drain = lab->pacing = lab->jitter_buffer = true;
+    pane->parent->invalidate_pages = true;
+    lab->watchdog = lab->burst_guard = lab->burst_pace = lab->fast_keyframe = true;
+    ml_stream_defaults(lab);
+    ml_connection_apply(lab);
+    lv_btnmatrix_clear_btn_ctrl_all(pane->picker, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_btnmatrix_set_btn_ctrl(pane->picker, ML_HIGH_QUALITY, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_btnmatrix_set_selected_btn(pane->picker, ML_HIGH_QUALITY);
+    update_stream(pane);
+    lv_label_set_text_static(pane->optimization,
+        "C Low Delay selected. Reconnect after closing Settings.");
+}
+
 static void on_preset_changed(lv_event_t *e) {
-    update_stream(lv_event_get_user_data(e));
+    basic_pane_t *pane = lv_event_get_user_data(e);
+    lv_label_set_text_static(pane->optimization, optimize_hint);
+    update_stream(pane);
 }
 
 const lv_fragment_class_t settings_pane_basic_cls = {
@@ -121,8 +148,27 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_t *view = pref_pane_container(container);
     lv_obj_set_layout(view, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(view, LV_FLEX_FLOW_ROW_WRAP);
-    pref_title_label(view, "Preset");
+    lv_obj_t *optimize = lv_btn_create(view);
+    lv_obj_set_size(optimize, LV_PCT(30), lv_font_get_line_height(lv_theme_get_font_normal(view)) + LV_DPX(40));
+    lv_obj_set_style_bg_color(optimize, lv_color_hex(0x00665d), 0);
+    lv_obj_set_style_text_color(optimize, lv_color_white(), 0);
+    lv_obj_set_style_shadow_width(optimize, 0, 0);
+    lv_obj_set_style_outline_width(optimize, LV_DPX(3), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_color(optimize, lv_color_white(), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_opa(optimize, LV_OPA_COVER, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_bg_color(optimize, lv_color_hex(0x00413b), LV_STATE_PRESSED);
+    lv_obj_t *label = lv_label_create(optimize);
+    lv_label_set_text_static(label, "Optimize");
+    lv_obj_center(label);
+    pane->optimization = pref_desc_label(view, optimize_hint, false);
+    lv_obj_set_width(pane->optimization, LV_PCT(62));
+    lv_obj_set_flex_grow(pane->optimization, 1);
+    lv_obj_set_style_pad_left(pane->optimization, LV_DPX(8), 0);
+    lv_obj_set_style_pad_row(view, LV_DPX(14), 0);
+    lv_obj_add_event_cb(optimize, optimize_stream, LV_EVENT_CLICKED, pane);
+    pref_title_label(view, "Picture preset");
     lv_obj_t *picker = stream_picker(view, &app_configuration->lab.stream_preset);
+    pane->picker = picker;
     pane->summary = pref_desc_label(view, NULL, false);
     pane->hint = pref_desc_label(view, NULL, false);
     pane->quality = pref_title_label(view, "Quality");
@@ -206,7 +252,7 @@ static lv_obj_t *create_obj(lv_fragment_t *self, lv_obj_t *container) {
     lv_obj_set_width(language_dropdown, LV_PCT(100));
 #endif
 
-    pref_desc_label(view, "Close Settings and reconnect to apply. Select a mode in Moonlight Lab > Engines.", false);
+    pref_desc_label(view, "Close Settings and reconnect to apply changes.", false);
     lv_obj_add_event_cb(picker, on_preset_changed, LV_EVENT_VALUE_CHANGED, pane);
     update_stream(pane);
 
