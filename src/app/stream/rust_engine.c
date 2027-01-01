@@ -71,6 +71,7 @@ static int video(const rs_picture_t *p) {
     du.enqueueTimeUs = now > p->wait ? now-p->wait : 0;
     du.receiveTimeUs = du.enqueueTimeUs > p->assembly ? du.enqueueTimeUs-p->assembly : 0;
     du.frameNumber = (int)p->index;
+    du.rtpTimestamp=ml_rs_stat(RS_FRAME_RTP);
     du.frameType = p->key ? FRAME_TYPE_IDR : FRAME_TYPE_PFRAME;
     du.frameHostProcessingLatency = p->latency > UINT16_MAX ? UINT16_MAX : p->latency;
     du.bufferList = entries;
@@ -119,7 +120,7 @@ int rust_start(session_t *s,int mask,CONNECTION_LISTENER_CALLBACKS *cb) {
         .bitrate=cfg->bitrate,.packet_size=cfg->packetSize,.formats=cfg->supportedVideoFormats,
         .codecs=si->serverCodecModeSupport,.encryption=cfg->encryptionFlags,.remote=cfg->streamingRemotely,
         .space=cfg->colorSpace,.range=cfg->colorRange,.channels=CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(cfg->audioConfiguration),
-        .mask=mask,.mode=s->lab.engine,.details=s->lab.adaptive_rate || s->lab.bench || s->lab.history,
+        .mask=mask,.mode=s->lab.engine,.details=s->lab.trace || s->lab.adaptive_rate || s->lab.bench || s->lab.history,
         .audio_mode=s->lab.audio_queue,.rate_mode=s->lab.rate_mode,.limit_idr=s->lab.idr_limit,
         .local_audio=s->config.local_audio,.sops=s->config.sops
     };

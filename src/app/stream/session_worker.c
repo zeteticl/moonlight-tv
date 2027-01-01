@@ -36,7 +36,9 @@ typedef enum { END_STOP, END_RETRY, END_ADVANCE, END_WARMUP } lab_end_t;
 static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     uint32_t last_sample = SDL_GetTicks(), last_change = last_sample;
     uint64_t cpu = 0;
-    bool asked = false, probed = false, restart = false;
+    unsigned asked=0;
+    uint32_t stalled_at=0;
+    bool probed = false, restart = false;
     SDL_AtomicSet(&s->last_video, (int)last_sample);
     SDL_LockMutex(s->mutex);
     while (!s->interrupted && !s->recover_pending) {
@@ -47,14 +49,18 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
         vdec_log_pump();
         if (s->lab.watchdog) {
             uint32_t age = now - (uint32_t)SDL_AtomicGet(&s->last_video);
-            unsigned threshold=lab_watchdog_ms(s->lab.fast_keyframe,SDL_AtomicGet(&s->video_started)!=0);
-            if (age < threshold || age > INT32_MAX) asked = false;
-            else if (!asked) {
+            if (stalled_at!=now-age) {
+                stalled_at=now-age;
+                asked=0;
+            }
+            bool started=SDL_AtomicGet(&s->video_started)!=0;
+            if (lab_request_refresh(age,s->lab.fast_keyframe,started,asked) &&
+                (uint32_t)SDL_AtomicGet(&s->last_video)==stalled_at) {
                 SDL_AtomicAdd(&s->watchdogs,1);
                 LiRequestIdrFrame();
-                asked = true;
+                ++asked;
                 commons_log_warn("Lab", "Video stalled. Requesting a keyframe.");
-            } else if (age >= 8000 && (s->lab.retry || s->lab.auto_test)) {
+            } else if (age >= 8000 && age <= INT32_MAX && (s->lab.retry || s->lab.auto_test)) {
                 // Never replace a measured window or repeat automatic input.
                 if (lab_retry_warmup(s->lab.auto_test, s->lab.compare_1080,
                                      s->lab.sweep_left || s->lab.sweep_right, s->warmup_retried,
@@ -290,6 +296,7 @@ start_stream:
     bool use_c=session->lab.engine < LAB_RUST;
     lab_begin_rx(&ml_rx, use_c && (session->lab.trace ||
                  (session->lab.adaptive_rate && session->lab.protect_local)));
+    ml_rx.stamp_requested=use_c && session->lab.trace;
     ml_rx.expedite=use_c && session->lab.fec_drain && session->lab.pacing &&
                    (session->lab.engine==LAB_ADAPT || session->lab.engine==LAB_SMOOTH);
 #endif

@@ -186,7 +186,7 @@ START(tuning)
     NOTE("Skip pacing after a queue builds up or a keyframe arrives. Rust Standard and Low Delay already skip pacing.");
 #endif
     CHECK("Fast recovery",fast_keyframe);
-    NOTE("With the video watchdog on, request a keyframe after 750 ms without video once playback has started.");
+    NOTE("With the watchdog on during playback, request a keyframe after 750 ms without video. Retry once at 2.5 s if the stall continues.");
     CHECK("Smart bitrate",smart_rate);
     NOTE("With adaptive bitrate on, wait for three poor samples before cutting 10%. At 10% frame loss or more, allow a larger cut after two samples.");
     CHECK("Reduce idle polling",idle_stream);
@@ -215,7 +215,7 @@ END(recover)
 START(monitor)
     CHECK("Log frame gaps",trace);
     NOTE("Saves timing on this TV. After disconnecting, check Last logged connection for gaps above 33.33, 50 and 100 ms between frames accepted by the player.");
-    NOTE("The 1 MiB log includes the longest gap per sample and the first three above 33.33 ms. Common C also records packet timing and repairs. No video or audio is saved.");
+    NOTE("The 1 MiB log compares frame arrival and media timestamps. Common C adds TV socket timing when available. No audio or video is saved.");
     CHECK("Detailed Performance panel",dashboard);
     CHOICE("Panel refresh",overlay_period,{"1 second",1},{"2 seconds",2},{"5 seconds",5});
     NOTE("Refresh slows to at least 2 seconds at 90% app CPU. Logging still samples about once per second.");
@@ -229,7 +229,7 @@ START(monitor)
     CHECK("Quick video mode in the stream menu",quick);
     NOTE("Cycle modes for the next connection. This selects Manual and turns off Auto Engine.");
     pref_title_label(v,"Last logged connection");
-    char report[768];
+    char report[896];
     lab_log_report(report,sizeof(report));
     pref_desc_label(v,report,true);
 END(monitor)

@@ -23,6 +23,10 @@ int main(void) {
     CHECK(lab_schedule(&tuned,LAB_SMOOTH,60,0,110000,0,9000,false)==0);
     CHECK(lab_watchdog_ms(true,false)==2500 && lab_watchdog_ms(true,true)==750);
     CHECK(lab_watchdog_ms(false,true)==2500);
+    CHECK(!lab_request_refresh(749,true,true,0) && lab_request_refresh(750,true,true,0));
+    CHECK(!lab_request_refresh(2400,true,true,1) && lab_request_refresh(2500,true,true,1));
+    CHECK(!lab_request_refresh(2700,true,true,2) && !lab_request_refresh(2600,false,true,1));
+    CHECK(!lab_request_refresh(1000,true,false,0) && !lab_request_refresh(UINT32_MAX,true,true,0));
     for(int i=0;i<3;i++) CHECK(lab_next_rate(&tuned,20000,5000,20000,1,1,2,60,5,2)==(i==2?18000:20000));
     for(int i=0;i<2;i++) CHECK(lab_next_rate(&tuned,20000,5000,20000,1,1,6,60,5,2)==(i==1?16000:20000));
     // Drain a burst instead of invalidating an intact reference chain.

@@ -4,12 +4,20 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.6.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.6.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.7.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.7.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Dual Core 3.7.0 — Finding video stalls
+
+1. Open **Settings → Tests & Logs → Live Metrics** and enable **Log frame gaps**. Reconnect and repeat the same scene. Logging stays on until you turn it off.
+2. After disconnecting, check **Last logged connection**. At 60 FPS, frames would normally reach the player about 16.7 ms apart. A high average FPS can hide a long pause followed by a burst. Check the longest gap and the count above 100 ms as well.
+3. For a deeper check, run the [timing log reader](#interpret-a-timing-log). Compare the peak frame with its media timestamp and the surrounding packet samples. For example, if two consecutive frame numbers are 900 ms apart on the media timeline, check PC capture and encoding first. If the media advanced only 17 ms, check packet arrival and local processing next. The log cannot locate every pause or measure physical display refresh.
+
+The new counters are part of **Log frame gaps**. They work without enabling other logging options. Common C uses optional socket timestamps on supported Linux builds. Unsupported sockets keep the standard receive path. The Rust receiver records packet processing times and the media timeline. Neither mode captures packet contents in this log.
 
 ## Dual Core 3.6.0 — Grouped Settings and playback tuning
 
@@ -33,8 +41,8 @@ Open **Moonlight Lab → Tuning** to adjust the following switches. Changes appl
 | Frame pacing | On | Allows short waits for early frames on the decoder worker in C Adaptive, C Smooth, Rust Adaptive and Rust Recovery. Turning it off keeps dependency recovery active. The 60 FPS guard still limits waits to 1 ms when enabled at 60 FPS. |
 | Adaptive jitter buffer | On | Adjusts the optional wait within the existing queue. The smoothed timing error weights the prior estimate by 7/8 and the new absolute interval error by 1/8, with each error capped at 32 ms. No extra queue is allocated. |
 | Catch up after FEC repair | On | When Common C reconstructs missing data, skip up to three pacing waits in Adaptive or Smooth. FEC itself stays enabled. This works with logging off. |
-| Rust queue catch-up | On | Avoid waiting on the first three jobs after backlog, and on a keyframe and its successor. Standard and Low Delay have no intentional wait. |
-| Fast recovery | Off | With the watchdog enabled, request a keyframe on the first check after 750 ms of stalled playback. Initial startup keeps the 2.5 s threshold. Checks normally run every 250 ms. |
+| Rust queue catch-up | On | Avoid waiting on the first three jobs after backlog, and on a keyframe and its successor. From 3.7.0, after a pause longer than three frame periods, clear the jitter estimate and skip waits for the returning frame and the next three. Standard and Low Delay have no intentional wait. |
+| Fast recovery | Off | With the watchdog enabled, request a keyframe on the first check after 750 ms of stalled playback. From 3.7.0, retry once at 2.5 s if the same stall continues. A new frame resets this limit. Initial startup keeps the 2.5 s threshold. Checks normally run every 250 ms. |
 | Smart bitrate | On | Requires Adaptive bitrate under Recovery. Wait for three poor samples before reducing the requested rate by 10%. With at least 10% missing frames, the regular two-sample rule and priority-based reduction apply. The host must support live rate changes. |
 | Extra CPU savings | Off | With Reduce idle polling on, target a 6 ms input poll period after two idle seconds. Input returns polling to the fast path. The first input may take longer to register. |
 
@@ -69,6 +77,8 @@ Run `python tools/benchmark/timing.py lab-stream.log` on an exported log. Add `-
 
 * `ML_TIMING_V1` counts accepted bytes and overlapping gaps above 33,333, 50,000 and 100,000 microseconds. The mean absolute arrival interval error is the sum of absolute differences from the target frame period divided by the number of valid arrival intervals. This includes source pacing and missing frames.
 * `ML_FRAME_V1` records the longest interval per sample and up to the first three above 33,333 microseconds. A peak that is also one of those three is written once. Arrival measures spacing between the first packets of consecutive accepted frames. Assembly, queue, preparation (including intentional waits) and feed are durations for the current frame. Missing arrival or host timestamps can give zero. These numbers cannot be added to estimate input delay.
+* `ML_INGRESS_V1` pairs the sample's longest frame gap with `peak_step` (advance in frame numbers) and `peak_media_us` (advance in 90 kHz video timestamps converted to microseconds). Zero can mean unavailable. A step above one can include skipped frames. Media timestamps do not measure when packets left the PC.
+* `app_gap_us` is the longest interval between video packet observations in the receiving code. When `stamps` is positive, Common C also reports the largest gap between kernel timestamps (`kernel_gap_us`) and the largest delay before the app read a packet (`read_lag_us`). These use the TV wall clock and can be affected by clock changes. Peaks may involve different packets, even in adjacent samples. Check `drop_counter` before interpreting `drops`. A value of 1 indicates that the socket overflow counter is supported. Zero observed overflows cannot rule out loss elsewhere.
 * `ML_PACKET_V1` covers Common C video packets at the queue input. Sequence holes may include parity or late arrivals. The repair count tracks reconstructed data packets accepted into the FEC queue. Block-to-repair measures from the start of that block through recovery, including transport time. Packet counters and frame events can land in adjacent windows. A long packet silence with little player time narrows the investigation to the source, transport or receiving thread. It cannot distinguish them on its own.
 
 ## Dual Core 3.4.0 — Stream presets
@@ -258,13 +268,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.6.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.7.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.6.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.7.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

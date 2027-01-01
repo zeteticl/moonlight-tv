@@ -41,6 +41,30 @@ class TimingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize(data.splitlines())
 
+    def test_ingress_per_peak(self):
+        early = ("ML_INGRESS_V1 packets=1200 app_gap_us=95000 stamps=1200 kernel_gap_us=92000 "
+                 "read_lag_us=294 drop_counter=1 drops=3 peak_step=1 peak_media_us=16667\n")
+        later = early.replace("drops=3", "drops=4")
+        data = sample()+early+sample(seq=2).replace("gap_us=112396", "gap_us=122000")+later
+        txt = describe(summarize(data.splitlines()))
+        self.assertIn("16.667 ms", txt)
+        self.assertIn("socket drops 4", txt)
+        self.assertIn("arrival gap 92.000 ms", txt)
+        self.assertIn("wait for app read 0.294 ms", txt)
+        for broken in (early+early, early.replace("drop_counter=1", "drop_counter=0"),
+                       early.replace("peak_step=1", "peak_step=0")):
+            with self.assertRaises(ValueError):
+                summarize((sample()+broken).splitlines())
+
+    def test_no_kernel_and_old_logs(self):
+        extra = ("ML_INGRESS_V1 packets=81 app_gap_us=107050 stamps=0 kernel_gap_us=0 "
+                 "read_lag_us=0 drop_counter=0 drops=0 peak_step=0 peak_media_us=0\n")
+        text = describe(summarize((sample(packets=False)+extra).splitlines()))
+        self.assertIn("107.050 ms", text)
+        self.assertIn("timestamps unavailable", text)
+        self.assertNotIn("socket drops 0", text)
+        self.assertNotIn("Media timeline", describe(summarize(sample().splitlines())))
+
     def test_no_pair(self):
         data = ["ML_SAMPLE_V1 run=2 mode=0 seq=7 elapsed_ms=7001 warmup=0 skipped=1",
                 "ML_TIMING_V1 duration_ms=1000 accepted=1 bytes=600 jitter_n=0 "

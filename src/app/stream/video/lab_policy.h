@@ -74,6 +74,13 @@ static inline void lab_slack(lab_policy_t *p,uint64_t arrival,int fps) {
 static inline unsigned lab_watchdog_ms(bool early,bool started) {
     return early && started ? 750u : 2500u;
 }
+// A request in a blackout may not reach the host. Keep the original
+// 2.5 s opportunity and bound retries until another frame is accepted.
+static inline bool lab_request_refresh(uint32_t age,bool early,bool started,unsigned asked) {
+    if (age>INT32_MAX || age>=8000) return false;
+    if (!asked) return age>=lab_watchdog_ms(early,started);
+    return early && started && asked==1 && age>=2500;
+}
 static inline void lab_interval(lab_policy_t *p, uint64_t arrival, int pending) {
     if (p->last_arrival && arrival > p->last_arrival) {
         uint64_t ms = (arrival - p->last_arrival + 500) / 1000;

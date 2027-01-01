@@ -152,19 +152,36 @@ int main(void) {
     lab_begin_rx(&probe,true);
     lab_packet(&probe,101,500000);
     CHECK(!lab_take_rx(&probe).silence);
+    lab_kernel_stamp(&probe,1000,1400);
+    lab_kernel_stamp(&probe,934000,934180);
+    lab_socket_drops(&probe,4);
+    lab_rx_window_t stamped=lab_take_rx(&probe);
+    CHECK(stamped.stamps==2 && stamped.kernel_gap==933000 && stamped.read_lag==400 && stamped.overflows==4);
+    lab_kernel_stamp(&probe,935000,934001);
+    lab_kernel_stamp(&probe,1245000,1245200);
+    lab_socket_drops(&probe,4);
+    stamped=lab_take_rx(&probe);
+    CHECK(stamped.stamps==1 && !stamped.kernel_gap && !stamped.overflows);
+    lab_clock_t burst={.last_ok=100000};
+    for(unsigned i=0;i<4;i++) {
+        CHECK(lab_resume_burst(&burst,1000000+i*100,60));
+        burst.last_ok=1000000+i*100;
+    }
+    CHECK(!lab_resume_burst(&burst,1000500,60));
     lab_clock_t clock={0};
     lab_timing_t t={0};
-    lab_accepted(&clock,&t,1,1000,2000,2200,2400,2700,0,500,60);
+    lab_accepted(&clock,&t,1,1000,2000,2200,2400,2700,0,500,60,UINT32_MAX-749);
     CHECK(!t.peak.gap);
     // Reset only the sample while retaining the last successful acceptance.
     t=(lab_timing_t){0};
-    lab_accepted(&clock,&t,2,110000,114000,114800,114913,115096,44,400,60);
+    lab_accepted(&clock,&t,2,110000,114000,114800,114913,115096,44,400,60,750);
     CHECK(t.gaps33==1 && t.gaps50==1 && t.gaps100==1 && t.peak.gap==112396);
+    CHECK(t.peak.frame_step==1 && t.peak.media_us==16667);
     CHECK(t.peak.arrival==109000 && t.peak.feed==183 && t.peak.queue==800);
     CHECK(t.peak.assembly==4000 && t.peak.prepare==113 && t.accepted_bytes==400);
     const unsigned intervals[]={33333,33334,50000,50001,100000,100001};
     for (unsigned i=0;i<6;i++)
-        lab_accepted(&clock,&t,i+3,0,0,0,0,clock.last_ok+intervals[i],0,400,60);
+        lab_accepted(&clock,&t,i+3,0,0,0,0,clock.last_ok+intervals[i],0,400,60,750);
     CHECK(t.gaps33==6 && t.gaps50==4 && t.gaps100==2 && t.saved==LAB_EVENTS);
     CHECK(t.peak.frame==2 && t.jitter_n==1);
     lab_log_open(&log,".",false,false,false,true,1);
@@ -174,6 +191,7 @@ int main(void) {
     send_one(&log,&w);
     lab_log_close(&log);
     read_log();
+    CHECK(strstr(buf,"ML_INGRESS_V1 packets=5") && strstr(buf,"peak_step=1 peak_media_us=16667"));
     CHECK(strstr(buf,"ML_PACKET_V1 packets=5 holes=1 late_or_repeat=2 silence_us=29000"));
     CHECK(strstr(buf,"ML_FRAME_V1 peak=1 frame=2 gap_us=112396"));
     CHECK(!strstr(buf,"ML_BENCH_V1") && !strstr(buf,"ML_PROCESS_V1"));

@@ -407,6 +407,8 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
 #ifdef ML_LAB_IDR
     if (lab_drain_repair(&ml_rx)) pause=0;
 #endif
+    if (session->lab.engine<LAB_RUST && session->lab.catchup &&
+        lab_resume_burst(&accepted,began,session->config.stream.fps)) pause=0;
     if (guard_active) pause = lab_guard_pause(pause, guard_hold, age);
     if (pause > 0) SDL_Delay((unsigned)pause);
     policy.last_submit = pause ? LiGetMicroseconds() : began;
@@ -462,6 +464,10 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
             metrics.seq_gaps=rs_delta(RS_SEQ_GAPS,5);
             metrics.late=rs_delta(RS_LATE,6);
             metrics.fec=rs_delta(RS_FEC,7);
+            if (session->lab.trace) {
+                metrics.rx.silence=ml_rs_stat(RS_PACKET_GAP);
+                metrics.rx.packets=metrics.packets;
+            }
             metrics.assembly_max=ml_rs_stat(RS_ASSEMBLY_MAX);
             metrics.queue_full=rs_delta(RS_OVERFLOW,0);
             metrics.video_skipped=rs_delta(RS_SKIPPED,1);
@@ -544,7 +550,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
             lab_accepted(&accepted, &metrics.timing, (unsigned)decodeUnit->frameNumber,
                          decodeUnit->receiveTimeUs, decodeUnit->enqueueTimeUs, began, feed_start,
                          finished, decodeUnit->frameHostProcessingLatency, (unsigned)length,
-                         (unsigned)session->config.stream.fps);
+                         (unsigned)session->config.stream.fps,decodeUnit->rtpTimestamp);
         } else accepted.last_ok = finished;
         if (!last_submit_ms) SDL_AtomicSet(&session->video_started,1);
         last_submit_ms=SDL_GetTicks();

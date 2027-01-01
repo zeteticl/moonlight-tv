@@ -41,6 +41,7 @@ typedef struct {
     unsigned run, samples, skipped, drops, rotations;
     unsigned gaps33, gaps50, gaps100, max_gap;
     bool timing;
+    lab_event_t longest;
     int mode;
     bool failed, history;
     uint64_t elapsed_ms, last_drop_ms;

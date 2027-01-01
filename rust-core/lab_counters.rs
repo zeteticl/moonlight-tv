@@ -7,6 +7,11 @@ thread_local! {static ENABLED: std::cell::Cell<bool> = const {std::cell::Cell::n
 static LAST: AtomicU32 = AtomicU32::new(65536);
 static COUNTS: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+static PACKET_GAP: AtomicU32 = AtomicU32::new(0);
+thread_local! {static LAST_PACKET: Cell<Option<Instant>> = const {Cell::new(None)};}
+pub fn take_packet_gap() -> u32 {
+    PACKET_GAP.swap(0, Relaxed)
+}
 static LAST_DONE: AtomicU32 = AtomicU32::new(0);
 static KEY_SENT: AtomicU32 = AtomicU32::new(0);
 fn now_ms() -> u32 {
@@ -36,6 +41,8 @@ pub fn reset(enabled: bool) {
     LAST_DONE.store(0, Relaxed);
     KEY_SENT.store(0, Relaxed);
     LAST.store(65536, Relaxed);
+    LAST_PACKET.set(None);
+    PACKET_GAP.store(0, Relaxed);
     for c in &COUNTS {
         c.store(0, Relaxed);
     }
@@ -47,6 +54,11 @@ pub fn count(which: usize) -> u32 {
 pub fn packet(seq: u16, bytes: usize) {
     if !ENABLED.get() {
         return;
+    }
+    let now = Instant::now();
+    if let Some(last) = LAST_PACKET.replace(Some(now)) {
+        let us = now.saturating_duration_since(last).as_micros().min(u32::MAX as u128) as u32;
+        PACKET_GAP.fetch_max(us, Relaxed);
     }
     COUNTS[4].fetch_add(bytes as u32, Relaxed);
     COUNTS[0].fetch_add(1, Relaxed);

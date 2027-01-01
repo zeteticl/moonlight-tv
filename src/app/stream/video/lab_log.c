@@ -191,7 +191,7 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
                 log->prev_rate >= 2.0 && rate * 10.0 <= log->prev_rate * 7.0;
     uint32_t ms = s->ms, gaps = s->gaps;
     lab_log_summary_t *summary = &log->summary;
-    char out[4608];
+    char out[5632];
     int n = 0;
 #define APPEND(...) do { \
     int count = snprintf(out + n, sizeof(out) - n, __VA_ARGS__); \
@@ -206,6 +206,10 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
                " jitter_n=%u jitter_sum_us=%" PRIu64 " over33=%u over50=%u over100=%u events=%u\n",
                ms,s->submitted,t->accepted_bytes,t->jitter_n,t->jitter_sum,
                t->gaps33,t->gaps50,t->gaps100,t->saved);
+        APPEND("ML_INGRESS_V1 packets=%u app_gap_us=%u stamps=%u kernel_gap_us=%u read_lag_us=%u "
+               "drop_counter=%u drops=%u peak_step=%u peak_media_us=%u\n",
+               w->rx.packets,w->rx.silence,w->rx.stamps,w->rx.kernel_gap,w->rx.read_lag,
+               (unsigned)w->rx.overflow_supported,w->rx.overflows,t->peak.frame_step,t->peak.media_us);
         if (w->have_rx)
             APPEND("ML_PACKET_V1 packets=%u holes=%u late_or_repeat=%u silence_us=%u repaired=%u block_to_repair_us=%u\n",
                    w->rx.packets,w->rx.holes,w->rx.late,w->rx.silence,w->rx.repaired,w->rx.repair_span);
@@ -278,7 +282,10 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
         summary->gaps33 += w->timing.gaps33;
         summary->gaps50 += w->timing.gaps50;
         summary->gaps100 += w->timing.gaps100;
-        if (w->timing.peak.gap > summary->max_gap) summary->max_gap = w->timing.peak.gap;
+        if (w->timing.peak.gap > summary->max_gap) {
+            summary->max_gap=w->timing.peak.gap;
+            summary->longest=w->timing.peak;
+        }
     }
     summary->elapsed_ms = s->elapsed_ms;
     summary->mode = w->mode;
@@ -347,13 +354,20 @@ void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, s
                  "%.2f to %.2f Mbps. Frame gaps: %u. Decoder pauses: %u.%s%s%s\nScene changes can also lower bitrate.",
                  s->drops, s->last_drop_ms / 1000., s->before, s->after, s->gaps, s->pauses, rtt, cpu, zone);
     }
-    char timing[190] = "";
+    char timing[320] = "";
     if (s->timing && s->max_gap)
         snprintf(timing, sizeof(timing), "\nLongest gap %.1f ms. Above 33.33 ms %u, above 50 ms %u, above 100 ms %u."
                  "\nCounts overlap. Warm-up and skipped samples are excluded.",
                  s->max_gap / 1000., s->gaps33, s->gaps50, s->gaps100);
     else if (s->timing)
         snprintf(timing,sizeof(timing),"\nNeed two accepted frames to measure a gap.");
+    if (s->timing && s->max_gap>50000 && s->longest.arrival) {
+        const lab_event_t *e=&s->longest;
+        size_t used=strlen(timing);
+        snprintf(timing+used,sizeof(timing)-used,
+            "\nAt that gap, arrivals were %.1f ms apart. Queue %.1f ms. Player call %.1f ms.",
+            e->arrival/1000.,e->queue/1000.,e->feed/1000.);
+    }
     snprintf(buf, size, "%s, run %u, %.1f s. Logged samples: %u. Skipped: %u.\n%s%s%s",
              mode, s->run, s->elapsed_ms / 1000., s->samples, s->skipped, detail, timing,
              s->rotations ? "\nOlder samples were removed to keep the file within 1 MiB." : "");

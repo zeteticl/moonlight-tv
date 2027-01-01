@@ -7,6 +7,8 @@ FIELDS = {
     "ML_SAMPLE_V1": "run mode seq elapsed_ms warmup skipped",
     "ML_TIMING_V1": "duration_ms accepted bytes jitter_n jitter_sum_us over33 over50 over100 events",
     "ML_FRAME_V1": "peak frame gap_us arrival_us assembly_us queue_us prepare_us feed_us host_01ms",
+    "ML_INGRESS_V1": ("packets app_gap_us stamps kernel_gap_us read_lag_us "
+                      "drop_counter drops peak_step peak_media_us"),
     "ML_PACKET_V1": "packets holes late_or_repeat silence_us repaired block_to_repair_us",
 }
 
@@ -59,6 +61,11 @@ def summarize(lines, run=None):
                 or t["events"] != min(3, t["over33"]) or s["mode"] != rows[0]["mode"]
                 or (i and s["seq"] <= rows[i-1]["seq"])):
             raise ValueError(f"Inconsistent timing counters in sample {s['seq']}")
+        ingress = s.get("ML_INGRESS_V1")
+        if ingress and (ingress["drop_counter"] not in (0, 1)
+                        or (ingress["drops"] and not ingress["drop_counter"])
+                        or (ingress["peak_media_us"] and not ingress["peak_step"])):
+            raise ValueError(f"Inconsistent ingress counters in sample {s['seq']}")
         if sum(f["peak"] for f in s["frames"]) > 1 or (t["over33"] and not s["frames"]):
             raise ValueError(f"Missing or inconsistent frame data in sample {s['seq']}")
     def total(name):
@@ -72,7 +79,8 @@ def summarize(lines, run=None):
                jitter_ms=total("jitter_sum_us")/1000/total("jitter_n") if total("jitter_n") else None)
     if peaks:
         sample, peak = max(peaks, key=lambda pair: pair[1]["gap_us"])
-        out.update(peak=peak, seq=sample["seq"], rx=sample.get("ML_PACKET_V1"))
+        out.update(peak=peak, seq=sample["seq"], rx=sample.get("ML_PACKET_V1"),
+                   ingress=sample.get("ML_INGRESS_V1"))
     return out
 
 
@@ -88,6 +96,25 @@ def describe(r):
         lines.append(f"Longest gap {f['gap_us']/1000:.3f} ms in sample {r['seq']}, frame {f['frame']}")
         labels = ["arrival", "assembly", "queue", "prepare", "feed"]
         lines.append(" | ".join(f"{k} {f[k+'_us']/1000:.3f} ms" for k in labels))
+        if r.get("ingress"):
+            span = r["ingress"]
+            ticks = span["peak_media_us"]
+            if ticks and span["peak_step"]:
+                lines.append(f"Media timeline advanced {ticks/1000:.3f} ms over "
+                             f"{span['peak_step']} frame numbers. This excludes transport time.")
+            else:
+                lines.append("Media timestamp difference unavailable for this pair.")
+            if not r["rx"] and span["packets"]:
+                lines.append(f"Maximum gap at packet processing {span['app_gap_us']/1000:.3f} ms")
+            if span["stamps"]:
+                drops = str(span["drops"]) if span["drop_counter"] else "unavailable"
+                lines.append(f"TV socket sample with {span['stamps']} timestamps"
+                             f" | longest arrival gap {span['kernel_gap_us']/1000:.3f} ms"
+                             f" | longest wait for app read {span['read_lag_us']/1000:.3f} ms"
+                             f" | socket drops {drops}")
+            else:
+                lines.append("TV socket timestamps unavailable for this sample.")
+            lines.append("Packet maxima cover the same sample and may refer to different frames.")
         if r["rx"]:
             rx = r["rx"]
             lines.append(f"Same sample, maximum packet silence {rx['silence_us']/1000:.3f} ms"

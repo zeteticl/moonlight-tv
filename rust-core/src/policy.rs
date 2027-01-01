@@ -77,6 +77,13 @@ impl Policy {
             return 0;
         }
         if self.tuning & 8 != 0 {
+            if interval.is_some_and(|us| us > self.period.saturating_mul(3)) {
+                // After a long silence, let the first burst drain. Its
+                // spacing is a poor estimate of normal arrival jitter.
+                self.jitter = 0;
+                self.drain = 3;
+                return 0;
+            }
             if depth > 0 || wait >= 2500 {
                 self.drain = 3;
             } else if self.drain > 0 {
@@ -121,6 +128,11 @@ fn burst_tuning_never_delays_a_refresh_or_a_backlog() {
         assert_eq!(p.delay(Some(8000), 0, 0), 0);
     }
     assert!(p.delay(Some(8000), 0, 0) > 0);
+    assert_eq!(p.delay(Some(933_000), 0, 0), 0);
+    for _ in 0..3 {
+        assert_eq!(p.delay(Some(2_000), 0, 0), 0);
+    }
+    assert!(p.delay(Some(8_000), 0, 0) > 0);
     p.resume();
     assert_eq!(p.delay(Some(8000), 0, 0), 0);
     assert_eq!(p.delay(Some(8000), 0, 0), 0);

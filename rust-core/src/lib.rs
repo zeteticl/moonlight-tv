@@ -207,6 +207,8 @@ static REFRESH: AtomicBool = AtomicBool::new(false);
 static RTT: AtomicU32 = AtomicU32::new(0);
 static VAR: AtomicU32 = AtomicU32::new(0);
 static FEATURES: AtomicU32 = AtomicU32::new(0);
+// Read synchronously from the video sink. Keep the v2 picture ABI unchanged.
+thread_local! {static FRAME_RTP: std::cell::Cell<u32> = const {std::cell::Cell::new(0)};}
 static DEPTH: AtomicU32 = AtomicU32::new(0);
 static AUDIO_MS: AtomicU32 = AtomicU32::new(0);
 static DRIVER_US: AtomicU32 = AtomicU32::new(0);
@@ -236,6 +238,8 @@ pub extern "C" fn ml_rs_stat(which: u32) -> u32 {
         23 => transport::count(4),
         24 => transport::last_age(),
         25 => transport::key_delay(),
+        26 => transport::take_packet_gap(),
+        27 => FRAME_RTP.get(),
         14 => DRIVER_US.swap(0, Relaxed),
         15..=18 => transport::drain(which - 15),
         19..=22 => REASONS[(which - 19) as usize].load(Relaxed),
@@ -299,6 +303,9 @@ fn submit(job: Job, sink: Sink, depth: u32) -> bool {
         parts: parts.as_ptr(),
         count: f.buffers.len() as u32,
     };
+    // The depayloader converts 90 kHz ticks to Duration. Recover the
+    // nearest tick before crossing into the common timing collector.
+    FRAME_RTP.set(((f.metadata.timestamp.as_nanos() * 9 + 50_000) / 100_000) as u32);
     (sink.video)(&pic) == 0
 }
 
