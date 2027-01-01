@@ -9,6 +9,7 @@ pub struct Policy {
     hold: u8,
     tuning: u32,
     drain: u8,
+    burst_left: u8,
 }
 impl Policy {
     pub fn new(mode: u32, fps: u32) -> Self {
@@ -20,6 +21,7 @@ impl Policy {
             hold: 0,
             tuning: 0,
             drain: 0,
+            burst_left: 0,
         }
     }
     pub fn set_guard(&mut self, enabled: bool) {
@@ -31,6 +33,7 @@ impl Policy {
     pub fn tune(&mut self, flags: u32) {
         self.tuning = flags;
         self.drain = 0;
+        self.burst_left = 0;
     }
     pub fn resume(&mut self) {
         if self.tuning & 8 != 0 {
@@ -76,6 +79,17 @@ impl Policy {
         if self.tuning & 2 != 0 {
             return 0;
         }
+        if self.tuning & 16 != 0 {
+            if interval.is_some_and(|us| us > self.period.saturating_mul(6)) {
+                self.burst_left = 8;
+                self.jitter = 0;
+                self.drain = 0;
+            }
+            if self.burst_left > 0 {
+                self.burst_left -= 1;
+                return 0;
+            }
+        }
         if self.tuning & 8 != 0 {
             if interval.is_some_and(|us| us > self.period.saturating_mul(3)) {
                 // After a long silence, let the first burst drain. Its
@@ -116,6 +130,20 @@ impl Policy {
             .saturating_sub(wait)
     }
 }
+#[test]
+fn long_interruptions_have_a_bounded_drain() {
+    let mut p = Policy::new(8, 60);
+    p.tune(16);
+    assert_eq!(p.delay(Some(410_000), 0, 0), 0);
+    for _ in 1..8 {
+        assert_eq!(p.delay(Some(3_000), 0, 0), 0);
+    }
+    assert!(p.delay(Some(3_000), 0, 0) > 0);
+    p.tune(0);
+    p.delay(Some(410_000), 0, 0);
+    assert!(p.delay(Some(3_000), 0, 0) > 0);
+}
+
 #[test]
 fn burst_tuning_never_delays_a_refresh_or_a_backlog() {
     let mut p = Policy::new(8, 60);

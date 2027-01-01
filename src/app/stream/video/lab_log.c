@@ -210,6 +210,22 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
                "drop_counter=%u drops=%u peak_step=%u peak_media_us=%u\n",
                w->rx.packets,w->rx.silence,w->rx.stamps,w->rx.kernel_gap,w->rx.read_lag,
                (unsigned)w->rx.overflow_supported,w->rx.overflows,t->peak.frame_step,t->peak.media_us);
+        if (w->host_timing)
+            APPEND("ML_PATH_V1 last_frame=%u media_pause=%u late_arrival=%u multi_step=%u local_delay=%u host_01ms=%" PRIu64 " submitted=%u\n",
+                   w->last_accepted,t->source_pauses,t->late_arrivals,t->multi_step,
+                   t->local_delays,s->host_tenths,s->submitted);
+        if (w->fec_advice && w->rx.packets) {
+            bool outage=w->rx.silence>=180000;
+            bool pressure=lab_fec_candidate(w->seq_gaps,w->late,w->fec,gaps,w->rx.silence);
+            APPEND("ML_FEC_V1 holes=%u late=%u repaired=%u missing=%u outage=%u candidate=%u\n",
+                   w->seq_gaps,w->late,w->fec,gaps,(unsigned)outage,(unsigned)pressure);
+            if (!w->warmup) {
+                summary->fec_advice=true;
+                summary->valid_rx++;
+                summary->blackouts+=outage;
+                summary->loss_windows+=pressure;
+            }
+        }
         if (w->have_rx)
             APPEND("ML_PACKET_V1 packets=%u holes=%u late_or_repeat=%u silence_us=%u repaired=%u block_to_repair_us=%u\n",
                    w->rx.packets,w->rx.holes,w->rx.late,w->rx.silence,w->rx.repaired,w->rx.repair_span);
@@ -279,6 +295,13 @@ static bool write_sample(lab_log_t *log, const lab_sample_t *s) {
     ++summary->samples;
     if (w->trace && !w->warmup) {
         summary->timing = true;
+        if (w->host_timing) {
+            summary->host_timing=true;
+            summary->source_pauses+=w->timing.source_pauses;
+            summary->late_arrivals+=w->timing.late_arrivals;
+            summary->multi_step+=w->timing.multi_step;
+            summary->local_delays+=w->timing.local_delays;
+        }
         summary->gaps33 += w->timing.gaps33;
         summary->gaps50 += w->timing.gaps50;
         summary->gaps100 += w->timing.gaps100;
@@ -337,7 +360,7 @@ void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, s
         return;
     }
     if (!s->samples) {
-        snprintf(buf, size, "Turn on Bitrate history in Moonlight Lab. End a stream to see its summary here until you exit the app.");
+        snprintf(buf, size, "Enable Log frame gaps here. End a stream to see its summary until you exit.");
         return;
     }
     char detail[320];
@@ -368,7 +391,17 @@ void lab_log_describe(const lab_log_summary_t *s, const char *mode, char *buf, s
             "\nAt that gap, arrivals were %.1f ms apart. Queue %.1f ms. Player call %.1f ms.",
             e->arrival/1000.,e->queue/1000.,e->feed/1000.);
     }
-    snprintf(buf, size, "%s, run %u, %.1f s. Logged samples: %u. Skipped: %u.\n%s%s%s",
-             mode, s->run, s->elapsed_ms / 1000., s->samples, s->skipped, detail, timing,
+    char path[320]="";
+    if (s->host_timing)
+        snprintf(path,sizeof(path),"\nOver 50 ms: media pauses %u, late arrivals %u, frame jumps %u, local waits %u. Counts can overlap.",
+                 s->source_pauses,s->late_arrivals,s->multi_step,s->local_delays);
+    const char *fec="";
+    if (s->fec_advice) {
+        if (s->blackouts) fec="\nPacket pause of 180 ms or more. Check PC send times before adding FEC.";
+        else if (lab_fec_target(s)) fec="\nRepeated gaps. If Sunshine uses 20% FEC, compare 25% on the PC. More FEC can reduce picture quality.";
+        else fec="\nNo clear reason to raise Sunshine FEC. Keep the current PC setting.";
+    }
+    snprintf(buf, size, "%s, run %u, %.1f s. Logged samples: %u. Skipped: %u.\n%s%s%s%s%s",
+             mode, s->run, s->elapsed_ms / 1000., s->samples, s->skipped, detail, timing, path, fec,
              s->rotations ? "\nOlder samples were removed to keep the file within 1 MiB." : "");
 }

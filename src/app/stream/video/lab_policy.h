@@ -81,6 +81,14 @@ static inline bool lab_request_refresh(uint32_t age,bool early,bool started,unsi
     if (!asked) return age>=lab_watchdog_ms(early,started);
     return early && started && asked==1 && age>=2500;
 }
+// While a stream is active, send a single early request after a sustained
+// interruption. A global cooldown spans adjacent stalls. The normal
+// watchdog still applies for a stall persisting beyond the first request.
+static inline bool lab_burst_due(uint32_t age, bool started, bool tried,
+                                 uint32_t since_request, unsigned watchdog_requests) {
+    return started && !tried && !watchdog_requests && age >= 220 && age < 750 &&
+           since_request >= 1200;
+}
 static inline void lab_interval(lab_policy_t *p, uint64_t arrival, int pending) {
     if (p->last_arrival && arrival > p->last_arrival) {
         uint64_t ms = (arrival - p->last_arrival + 500) / 1000;

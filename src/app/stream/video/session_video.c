@@ -396,6 +396,9 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
     if (!queued || queued > began) queued = began;
     uint64_t age = began - queued;
     uint32_t ticksms = SDL_GetTicks();
+    bool burst = session->lab.burst_pace && session->lab.engine < LAB_RUST &&
+                 lab_burst_drain(&accepted,began,session->config.stream.fps);
+    if (burst) policy.jitter_us=0;
     int pause = lab_schedule(&policy, session->lab.engine, session->config.stream.fps, pending,
                              began, age, ticksms, decodeUnit->frameType == FRAME_TYPE_IDR);
     if (pause < 0) {
@@ -409,6 +412,7 @@ int vdec_delegate_submit(PDECODE_UNIT decodeUnit) {
 #endif
     if (session->lab.engine<LAB_RUST && session->lab.catchup &&
         lab_resume_burst(&accepted,began,session->config.stream.fps)) pause=0;
+    if (burst) pause=0;
     if (guard_active) pause = lab_guard_pause(pause, guard_hold, age);
     if (pause > 0) SDL_Delay((unsigned)pause);
     policy.last_submit = pause ? LiGetMicroseconds() : began;
@@ -624,6 +628,9 @@ void vdec_stat_submit(const struct VIDEO_STATS *src, uint32_t now) {
         metrics.mhz = SDL_AtomicGet(&session->mhz);
     }
     metrics.trace = l->trace;
+    metrics.host_timing = l->trace && l->host_timing;
+    metrics.fec_advice = l->trace && l->fec_advice;
+    metrics.last_accepted = accepted.last_frame;
     metrics.mode = l->engine;
     metrics.guard_60 = guard_active;
     metrics.target_fps = session->config.stream.fps;

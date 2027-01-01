@@ -185,6 +185,10 @@ START(tuning)
     CHECK("Rust queue catch-up",rust_drain);
     NOTE("Skip pacing after a queue builds up or a keyframe arrives. Rust Standard and Low Delay already skip pacing.");
 #endif
+    CHECK("Drain after a long pause",burst_pace);
+    NOTE("After more than six frame periods, skip up to eight pacing waits. Modes without pacing already send immediately.");
+    CHECK("Early keyframe request",burst_guard);
+    NOTE("With the watchdog on, request a fresh frame after 220 ms of stalled playback. Early requests are at least 1.2 seconds apart.");
     CHECK("Fast recovery",fast_keyframe);
     NOTE("With the watchdog on during playback, request a keyframe after 750 ms without video. Retry once at 2.5 s if the stall continues.");
     CHECK("Smart bitrate",smart_rate);
@@ -205,7 +209,7 @@ START(recover)
     CHOICE("Gap threshold to reduce bitrate",priority,{"Low latency - 1% gaps",0},{"Balanced - 2% gaps",1},{"Quality - 4% gaps",2});
     CHOICE("Increase after stable samples",recovery,{"Slow - 12 samples",0},{"Normal - 8 samples",1},{"Fast - 4 samples",2});
     CHECK("Watch for stalled video",watchdog);
-    NOTE("Request a keyframe after 2.5 s without video. Fast recovery shortens this delay. Retries start after 8 s.");
+    NOTE("Request a fresh frame after 2.5 s without video. Tuning can add earlier requests. Automatic reconnect needs 8 s of stalled playback.");
     CHOICE("Automatic reconnect",retry,{"Off",0},{"Once",1},{"Twice",2});
     NOTE("Retries a dropped stream after 1.5 s, then 3 s. Leaving the game cancels pending retries.");
     CHECK("Try H.264 on reconnect",fallback);
@@ -216,6 +220,10 @@ START(monitor)
     CHECK("Log frame gaps",trace);
     NOTE("Saves timing on this TV. After disconnecting, check Last logged connection for gaps above 33.33, 50 and 100 ms between frames accepted by the player.");
     NOTE("The 1 MiB log compares frame arrival and media timestamps. Common C adds TV socket timing when available. No audio or video is saved.");
+    CHECK("Compare media and arrival times",host_timing);
+    NOTE("With Log frame gaps on, count pauses above 50 ms. Media time comes from the host. Actual send times require a separate PC log.");
+    CHECK("Adaptive FEC advice",fec_advice);
+    NOTE("With Log frame gaps on, check Last logged connection for a Sunshine recovery suggestion. Only the PC can change the FEC percentage.");
     CHECK("Detailed Performance panel",dashboard);
     CHOICE("Panel refresh",overlay_period,{"1 second",1},{"2 seconds",2},{"5 seconds",5});
     NOTE("Refresh slows to at least 2 seconds at 90% app CPU. Logging still samples about once per second.");
@@ -229,7 +237,7 @@ START(monitor)
     CHECK("Quick video mode in the stream menu",quick);
     NOTE("Cycle modes for the next connection. This selects Manual and turns off Auto Engine.");
     pref_title_label(v,"Last logged connection");
-    char report[896];
+    char report[1280];
     lab_log_report(report,sizeof(report));
     pref_desc_label(v,report,true);
 END(monitor)

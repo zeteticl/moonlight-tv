@@ -10,6 +10,21 @@
 #define CHECK(x) do {if (!(x)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}} while(0)
 
 int main(void) {
+    CHECK(!lab_burst_due(219,true,false,1200,0));
+    CHECK(lab_burst_due(220,true,false,1200,0));
+    CHECK(!lab_burst_due(400,false,false,1300,0));
+    CHECK(!lab_burst_due(749,true,true,1400,0));
+    CHECK(!lab_burst_due(500,true,false,1199,0));
+    CHECK(!lab_burst_due(500,true,false,1500,1));
+    CHECK(!lab_burst_due(750,true,false,1600,0));
+    CHECK(!lab_burst_due(UINT32_MAX,true,false,1500,0));
+    lab_clock_t gap_clock={.last_ok=100000};
+    CHECK(!lab_burst_drain(&gap_clock,200000,60));
+    CHECK(lab_burst_drain(&gap_clock,200001,60));
+    gap_clock.last_ok=200001;
+    for(int k=1;k<8;k++) CHECK(lab_burst_drain(&gap_clock,201000+k*1000,60));
+    CHECK(!lab_burst_drain(&gap_clock,210000,60));
+    CHECK(!lab_burst_drain(&gap_clock,910000,0));
     lab_options_t manual={.recommended=true,.auto_engine=true,.profile=4};
     lab_select_manual(&manual,LAB_ADAPT);
     CHECK(!manual.auto_engine && !manual.recommended && !manual.profile && manual.engine==LAB_ADAPT);

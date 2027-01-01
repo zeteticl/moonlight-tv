@@ -198,6 +198,7 @@ int main(int argc,char **argv) {
     CHECK(stream_poll_ms(true,true,2000,0)==6 && stream_poll_ms(true,true,1999,0)==3);
     CHECK(stream_poll_ms(false,true,3000,0)==1 && stream_poll_ms(true,true,0,0)==1);
     CHECK(config.lab.idle_stream && config.lab.catchup && config.lab.trace);
+    CHECK(config.lab.burst_guard && config.lab.burst_pace && config.lab.host_timing && config.lab.fec_advice);
 #ifdef ML_DUAL_CORE
     CHECK(config.lab.rust_test && config.lab.rust_diagnostics && config.lab.rust_drain);
 #endif

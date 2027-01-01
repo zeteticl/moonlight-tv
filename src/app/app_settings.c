@@ -147,6 +147,10 @@ void settings_initialize(app_settings_t *config, char *conf_dir) {
     config->lab.smart_rate = true;
     config->lab.fec_drain = true;
     config->lab.fast_keyframe = false;
+    config->lab.burst_guard = true;
+    config->lab.burst_pace = true;
+    config->lab.host_timing = true;
+    config->lab.fec_advice = true;
     config->lab.jitter_buffer = true;
     config->lab.pacing = true;
     config->lab.system = false;
@@ -295,6 +299,10 @@ bool settings_save(app_settings_t *config) {
     ini_write_bool(fp, "lab_smart_rate", config->lab.smart_rate);
     ini_write_bool(fp, "lab_fec_drain", config->lab.fec_drain);
     ini_write_bool(fp, "lab_fast_keyframe", config->lab.fast_keyframe);
+    ini_write_bool(fp, "lab_burst_guard", config->lab.burst_guard);
+    ini_write_bool(fp, "lab_burst_pace", config->lab.burst_pace);
+    ini_write_bool(fp, "lab_host_timing", config->lab.host_timing);
+    ini_write_bool(fp, "lab_fec_advice", config->lab.fec_advice);
     ini_write_bool(fp, "lab_jitter_buffer", config->lab.jitter_buffer);
     ini_write_bool(fp, "lab_pacing", config->lab.pacing);
     ini_write_bool(fp, "lab_system", config->lab.system);
@@ -669,6 +677,14 @@ static int settings_parse(app_settings_t *config, const char *section, const cha
         config->lab.smart_rate = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_fec_drain")) {
         config->lab.fec_drain = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_burst_guard")) {
+        config->lab.burst_guard = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_burst_pace")) {
+        config->lab.burst_pace = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_host_timing")) {
+        config->lab.host_timing = INI_IS_TRUE(value);
+    } else if (INI_NAME_MATCH("lab_fec_advice")) {
+        config->lab.fec_advice = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_fast_keyframe")) {
         config->lab.fast_keyframe = INI_IS_TRUE(value);
     } else if (INI_NAME_MATCH("lab_jitter_buffer")) {

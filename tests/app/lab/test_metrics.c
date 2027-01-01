@@ -185,6 +185,17 @@ int main(void) {
     CHECK(t.gaps33==6 && t.gaps50==4 && t.gaps100==2 && t.saved==LAB_EVENTS);
     CHECK(t.peak.frame==2 && t.jitter_n==1);
     lab_log_open(&log,".",false,false,false,true,1);
+    CHECK(lab_fec_candidate(5,1,2,1,80000));
+    CHECK(!lab_fec_candidate(3,1,2,1,80000));
+    CHECK(!lab_fec_candidate(5,1,2,0,80000));
+    CHECK(!lab_fec_candidate(5,1,2,1,180000));
+    CHECK(!lab_fec_candidate(UINT32_MAX,UINT32_MAX,5,1,0));
+    lab_log_summary_t advice={.fec_advice=true,.valid_rx=5,.loss_windows=2};
+    CHECK(lab_fec_target(&advice)==25);
+    advice.blackouts=1;
+    CHECK(lab_fec_target(&advice)==0);
+    CHECK(t.late_arrivals==1);
+    w.host_timing=w.fec_advice=true;
     w.trace=w.have_rx=true;
     w.rx=rx;
     w.timing=t;
@@ -193,6 +204,7 @@ int main(void) {
     read_log();
     CHECK(strstr(buf,"ML_INGRESS_V1 packets=5") && strstr(buf,"peak_step=1 peak_media_us=16667"));
     CHECK(strstr(buf,"ML_PACKET_V1 packets=5 holes=1 late_or_repeat=2 silence_us=29000"));
+    CHECK(strstr(buf,"ML_PATH_V1 last_frame=") && strstr(buf,"ML_FEC_V1 holes="));
     CHECK(strstr(buf,"ML_FRAME_V1 peak=1 frame=2 gap_us=112396"));
     CHECK(!strstr(buf,"ML_BENCH_V1") && !strstr(buf,"ML_PROCESS_V1"));
     lab_log_describe(&log.summary,"Queued",report,sizeof(report));

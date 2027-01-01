@@ -12,7 +12,8 @@
 typedef struct {
     lab_timing_t timing;
     lab_rx_window_t rx;
-    bool trace, have_rx;
+    bool trace, have_rx, host_timing, fec_advice;
+    uint32_t last_accepted;
     uint64_t copy_us, feed_us, bytes;
     uint32_t arrivals, pauses, refreshes, retries;
     uint32_t max_queue_us;
@@ -40,7 +41,9 @@ typedef struct {
 typedef struct {
     unsigned run, samples, skipped, drops, rotations;
     unsigned gaps33, gaps50, gaps100, max_gap;
-    bool timing;
+    bool timing, host_timing, fec_advice;
+    unsigned source_pauses, late_arrivals, multi_step, local_delays;
+    unsigned loss_windows, blackouts, valid_rx;
     lab_event_t longest;
     int mode;
     bool failed, history;
@@ -65,6 +68,17 @@ typedef struct {
     lab_log_summary_t summary;
 } lab_log_t;
 
+// Advisory only. Sunshine controls the actual parity percentage at startup.
+// One missing sequence can be delayed parity. Require unrepaired holes
+// and a skipped frame in multiple windows, and never raise FEC on silence.
+static inline bool lab_fec_candidate(unsigned holes, unsigned late, unsigned repaired,
+                                     unsigned missing_frames, unsigned silence) {
+    return missing_frames && silence < 180000 && (uint64_t)holes > (uint64_t)late + repaired;
+}
+static inline unsigned lab_fec_target(const lab_log_summary_t *s) {
+    return s->fec_advice && s->valid_rx >= 5 && !s->blackouts &&
+           s->loss_windows >= 2 && !s->skipped ? 25 : 0;
+}
 static inline bool lab_log_active(const lab_log_t *log) {
     return atomic_load(&log->active) != 0;
 }

@@ -4,12 +4,28 @@ Two **unofficial** webOS configurations are available. The package name determin
 
 | Build | App ID | Version | Effect |
 | --- | --- | --- | --- |
-| Moonlight Lab (default) | `local.moonlight.lab` | 3.7.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
-| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.7.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
+| Moonlight Lab (default) | `local.moonlight.lab` | 3.8.0 | Separate app using `conf-lab` and `cache-lab`. Pair your computer separately. |
+| Moonlight Lab Main (explicit opt-in) | `com.limelight.webos` | 3.8.0 | Replaces the installed standard client. Reuses its `conf` and `cache` paths. |
 
 Main updates the original client in place. Check the package ID and version before installing. A webOS update can require pairing again. Never uninstall to force an update. The separate Lab build has its own settings and needs its own pairing. Keep pairing files on the TV.
 
 The webOS interface uses English in this build. It ignores system and saved language choices for rendering and keeps the existing preference for later versions. Host and game names come from the computer. They can still contain characters that the TV cannot display.
+
+## Dual Core 3.8.0
+
+**Moonlight Lab / Tuning** adds two switches, enabled by default.
+
+* Early keyframe request checks every 60 ms with the watchdog on. During playback, a 220 to 749 ms stall can trigger one request. Early requests have a 1.2 second cooldown. Fast recovery retains its own 750 ms check. A request cannot deliver a missing frame while packets are unavailable.
+* Drain after a long pause skips optional pacing for eight submissions after a gap longer than six frame periods. Reference checks remain active. Direct modes already skip pacing.
+
+**Tests & Logs / Live Metrics** adds two options that require Log frame gaps.
+
+* Compare media and arrival times records ML_PATH_V1. For accepted gaps above 50 ms, count adjacent frames with a media step of at least 40 ms, arrival spacing more than 30 ms over the media step, skipped frame numbers and local waits over 30 ms. Indicators can overlap.
+* Adaptive FEC advice records ML_FEC_V1. From a 20% Sunshine baseline, compare 25% on the next PC trial only after five or more packet windows with at least two windows showing both missing frames and sequence holes beyond late or repaired packets. Keep the baseline if logging skipped samples or a packet pause reached 180 ms. More parity costs video bandwidth. The TV cannot change the PC setting.
+
+For an isolated test, run `python tools/benchmark/sunshine.py tv.log --sunshine host.log --sunshine-2025-122` with one matching connection per file. Keep verbose logs private. Only use the version flag for Sunshine v2025.122.141614, whose [packet writer](https://github.com/LizardByte/Sunshine/blob/v2025.122.141614/src/stream.cpp#L1433-L1436) divides microseconds by integer 11. The standard TV display uses nominal 90 kHz. [Log timestamps](https://github.com/LizardByte/Sunshine/blob/v2025.122.141614/src/logging.cpp) are asynchronous. They cannot establish when packets leave hardware. Use the frame numbers to compare intervals, never absolute clocks.
+
+On Windows, `python tools/benchmark/nvenc.py --pid PID --seconds 120` samples moving averages for the selected Sunshine encoder. Replace PID with the temporary host process ID. Missing samples mean unavailable. One slow frame may be hidden by averaging.
 
 ## Dual Core 3.7.0 — Finding video stalls
 
@@ -268,13 +284,13 @@ git submodule update --init --recursive
 ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=OFF
 ```
 
-For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.7.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
+For a separate app, explicitly pass `-DMOONLIGHT_LAB_IN_PLACE=OFF` when reusing an existing build directory. The standalone output is `dist/local.moonlight.lab_3.8.0_arm.ipk`. Only if you want to replace the original client, build in another directory with the following command.
 
 ```sh
 CMAKE_BINARY_DIR=build/webos-lab-main ./scripts/webos/easy_build.sh -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_LIMIT_IDR_RETRIES=ON -DMOONLIGHT_LAB_IN_PLACE=ON
 ```
 
-The in-place package is `dist/com.limelight.webos_3.7.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
+The in-place package is `dist/com.limelight.webos_3.8.0_arm.ipk`. Verify app identity before installing. Use the following host tests from the repository root.
 
 ```sh
 cmake -S tests/app/lab -B build/lab-tests

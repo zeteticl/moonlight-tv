@@ -62,6 +62,7 @@ typedef struct lab_options_t {
     bool bitrate;
     bool trace, catchup, idle_stream;
     bool pacing, jitter_buffer, fast_keyframe, fec_drain, smart_rate, rust_drain, auto_engine;
+    bool burst_guard, burst_pace, host_timing, fec_advice;
     bool quiet_cpu;
     bool bench;
     bool history;

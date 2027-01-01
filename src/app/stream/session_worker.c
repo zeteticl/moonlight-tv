@@ -37,12 +37,14 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
     uint32_t last_sample = SDL_GetTicks(), last_change = last_sample;
     uint64_t cpu = 0;
     unsigned asked=0;
-    uint32_t stalled_at=0;
+    uint32_t stalled_at=0, last_request=last_sample-1200u;
+    bool burst_tried=false;
+    const bool burst=s->lab.watchdog && s->lab.burst_guard;
     bool probed = false, restart = false;
     SDL_AtomicSet(&s->last_video, (int)last_sample);
     SDL_LockMutex(s->mutex);
     while (!s->interrupted && !s->recover_pending) {
-        SDL_CondWaitTimeout(s->cond, s->mutex, 250);
+        SDL_CondWaitTimeout(s->cond, s->mutex, burst ? 60 : 250);
         if (s->interrupted || s->recover_pending || SDL_AtomicGet(&s->round_done)) break;
         SDL_UnlockMutex(s->mutex);
         uint32_t now = SDL_GetTicks();
@@ -52,13 +54,17 @@ static lab_end_t wait_for_end(session_t *s, GS_CLIENT client) {
             if (stalled_at!=now-age) {
                 stalled_at=now-age;
                 asked=0;
+                burst_tried=false;
             }
             bool started=SDL_AtomicGet(&s->video_started)!=0;
-            if (lab_request_refresh(age,s->lab.fast_keyframe,started,asked) &&
+            bool urgent=burst && lab_burst_due(age,started,burst_tried,now-last_request,asked);
+            if ((urgent || lab_request_refresh(age,s->lab.fast_keyframe,started,asked)) &&
                 (uint32_t)SDL_AtomicGet(&s->last_video)==stalled_at) {
                 SDL_AtomicAdd(&s->watchdogs,1);
                 LiRequestIdrFrame();
-                ++asked;
+                last_request=now;
+                if (urgent) burst_tried=true;
+                else ++asked;
                 commons_log_warn("Lab", "Video stalled. Requesting a keyframe.");
             } else if (age >= 8000 && age <= INT32_MAX && (s->lab.retry || s->lab.auto_test)) {
                 // Never replace a measured window or repeat automatic input.

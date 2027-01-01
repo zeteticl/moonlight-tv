@@ -7,7 +7,7 @@
 typedef struct {
     uint64_t last_ok, last_rx;
     bool catching_up;
-    unsigned resume_frames;
+    unsigned resume_frames, burst_left;
     uint32_t last_frame,last_stamp;
 } lab_clock_t;
 
@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     lab_event_t peak, events[LAB_EVENTS];
     unsigned saved, gaps33, gaps50, gaps100, jitter_n;
+    unsigned source_pauses, late_arrivals, multi_step, local_delays;
     uint64_t jitter_sum, accepted_bytes;
 } lab_timing_t;
 
@@ -38,6 +39,15 @@ static inline int lab_catchup(lab_clock_t *c, int pause, int fps, uint64_t now,
     else if (c->last_ok && lab_diff_us(now, c->last_ok) >= period * 3u / 4u)
         c->catching_up = false;
     return c->catching_up ? 0 : pause;
+}
+
+// Small, bounded drain. Keep reference frame checks intact. This is independent of the normal jitter logic.
+static inline bool lab_burst_drain(lab_clock_t *c, uint64_t now, int fps) {
+    if (fps<=0 || fps>240) return false;
+    if (lab_diff_us(now,c->last_ok)>6000000u/(unsigned)fps) c->burst_left=8;
+    if (!c->burst_left) return false;
+    --c->burst_left;
+    return true;
 }
 
 // Do not stretch the first burst after a stream interruption. Preserve
@@ -73,6 +83,15 @@ static inline void lab_accepted(lab_clock_t *c, lab_timing_t *s, unsigned frame,
     if (!gap || (gap <= s->peak.gap && gap <= 33333)) return;
     lab_event_t event = {frame, gap, arrival, lab_diff_us(queued,rx), lab_diff_us(began,queued),
                          lab_diff_us(feeding,began), lab_diff_us(done,feeding), host_tenths,step<32768?step:0,media};
+    // Separate media cadence from arrival timing without comparing wall
+    // clocks. Independent indicators can overlap, so never add these up.
+    if (gap > 50000) {
+        if (step == 1 && media >= 40000) ++s->source_pauses;
+        if (step == 1 && media && arrival > media + 30000u) ++s->late_arrivals;
+        if (step > 1 && step < 32768) ++s->multi_step;
+        if (event.queue > 30000 || event.feed > 30000 || event.prepare > 30000)
+            ++s->local_delays;
+    }
     if (gap > s->peak.gap) s->peak = event;
     if (gap > 33333) {
         s->gaps33++;
